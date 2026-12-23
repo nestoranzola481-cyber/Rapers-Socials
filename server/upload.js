@@ -4,18 +4,43 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { UPLOADS_DIR } from './db.js';
 
+function stripBrackets(val = '') {
+  let out = String(val).trim();
+  // Strip accidental surrounding quotes
+  if ((out.startsWith('"') && out.endsWith('"')) || (out.startsWith("'") && out.endsWith("'"))) {
+    out = out.slice(1, -1).trim();
+  }
+  // Decode URL-encoded angle brackets if present (%3C / %3E)
+  try {
+    out = decodeURIComponent(out);
+  } catch {
+    // keep raw
+  }
+  // Strip accidental surrounding < > placeholders
+  while (out.startsWith('<') && out.endsWith('>')) {
+    out = out.slice(1, -1).trim();
+  }
+  return out.replace(/^[<>]+|[<>]+$/g, '').trim();
+}
+
 function getCloudinaryConfig() {
-  let cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
-  let apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
-  let apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
+  let cloudName = stripBrackets(process.env.CLOUDINARY_CLOUD_NAME || '');
+  let apiKey = stripBrackets(process.env.CLOUDINARY_API_KEY || '');
+  let apiSecret = stripBrackets(process.env.CLOUDINARY_API_SECRET || '');
 
   if ((!cloudName || !apiKey || !apiSecret) && process.env.CLOUDINARY_URL) {
+    let rawUrl = String(process.env.CLOUDINARY_URL).trim();
+    // Strip accidental quotes or leading "CLOUDINARY_URL="
+    rawUrl = rawUrl.replace(/^['"]+|['"]+$/g, '').replace(/^CLOUDINARY_URL=/i, '').trim();
+    // Strip literal < > around placeholders before URL parsing
+    rawUrl = rawUrl.replace(/[<>]/g, '');
+
     try {
-      const parsed = new URL(process.env.CLOUDINARY_URL.trim());
+      const parsed = new URL(rawUrl);
       if (parsed.protocol === 'cloudinary:') {
-        cloudName = parsed.hostname || cloudName;
-        apiKey = decodeURIComponent(parsed.username || '') || apiKey;
-        apiSecret = decodeURIComponent(parsed.password || '') || apiSecret;
+        cloudName = stripBrackets(parsed.hostname || '') || cloudName;
+        apiKey = stripBrackets(parsed.username || '') || apiKey;
+        apiSecret = stripBrackets(parsed.password || '') || apiSecret;
       }
     } catch {
       // ignore malformed CLOUDINARY_URL
