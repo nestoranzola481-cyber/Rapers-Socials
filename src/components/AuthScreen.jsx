@@ -1,0 +1,446 @@
+import React, { useState } from 'react';
+import { Disc3, Globe, Headphones, Lock, Mail, Mic, Phone, Sparkles, User } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useLang } from '../context/LangContext';
+
+export default function AuthScreen() {
+  const { login, register, oauthLogin } = useAuth();
+  const { lang, setLang, t } = useLang();
+  const [mode, setMode] = useState('login');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  // Login fields
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+
+  // Register fields
+  const [regForm, setRegForm] = useState({
+    username: '',
+    email: '',
+    phone: '',
+    password: '',
+    display_name: '',
+    mc_alias: '',
+    location: '',
+  });
+
+  // Simulated OAuth modal
+  const [oauthModal, setOauthModal] = useState(null); // 'google' | 'spotify' | 'apple'
+  const [oauthEmail, setOauthEmail] = useState('');
+  const [oauthName, setOauthName] = useState('');
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      await login(identifier, password);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRegister = async (e) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      await register(regForm);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const quickDemoLogin = async (userId) => {
+    setError('');
+    setLoading(true);
+    try {
+      await login(userId, 'rap1234');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const submitOauth = async (e) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      await oauthLogin({
+        provider: oauthModal,
+        email: oauthEmail || `${oauthModal}_mc@rapperssocials.com`,
+        displayName: oauthName || `${oauthModal.toUpperCase()} MC`,
+      });
+      setOauthModal(null);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div
+      className="pattern-grid"
+      style={{
+        minHeight: '100dvh',
+        width: '100%',
+        background:
+          'radial-gradient(circle at 12% 16%, rgba(139,32,255,0.28), transparent 44%), radial-gradient(circle at 88% 18%, rgba(255,196,0,0.16), transparent 42%), radial-gradient(circle at 50% 88%, rgba(0,217,245,0.12), transparent 46%), #09090D',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '16px 12px 28px',
+      }}
+    >
+      {/* Top Language Selector */}
+      <div style={{ width: '100%', maxWidth: 980, display: 'flex', justifyContent: 'flex-end', gap: 6, alignItems: 'center', marginBottom: 14, flexWrap: 'wrap' }}>
+        <Globe size={16} color="#00D9F5" />
+        {['es', 'en', 'pt', 'fr'].map((code) => (
+          <button
+            key={code}
+            onClick={() => setLang(code)}
+            className={`btn btn-sm ${lang === code ? 'btn-gold' : ''}`}
+            type="button"
+          >
+            {code.toUpperCase()}
+          </button>
+        ))}
+      </div>
+
+      <div
+        style={{
+          maxWidth: 980,
+          width: '100%',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
+          gap: 20,
+          alignItems: 'center',
+        }}
+      >
+        {/* Left Hero Branding */}
+        <div style={{ padding: '12px 6px' }}>
+          <div className="auth-logo-hero">
+            <img src="/assets/rappers-socials-logo.jpg" alt="Rappers Socials" />
+          </div>
+          <div className="badge badge-gold" style={{ marginBottom: 12 }}>
+            <Disc3 size={14} className="vinyl-spin" /> HIP-HOP GLOBAL NETWORK
+          </div>
+          <h1
+            className="font-graffiti"
+            style={{
+              fontSize: 'clamp(2.3rem, 6vw, 3.6rem)',
+              lineHeight: 0.98,
+              margin: '0 0 12px 0',
+              color: '#F5F5F5',
+              textShadow: '3px 3px 0 #8B20FF, 5px 5px 0 rgba(255,196,0,0.28)',
+            }}
+          >
+            RAPPERS SOCIALS
+          </h1>
+          <p className="font-display" style={{ color: '#FFC400', fontSize: '1.05rem', margin: '0 0 12px 0' }}>
+            {t.auth.welcome}
+          </p>
+          <p style={{ color: '#A9A6BA', lineHeight: 1.6, marginBottom: 18 }}>{t.auth.subtitle}</p>
+
+          <div style={{ display: 'grid', gap: 9 }}>
+            {[
+              '🎨 Muro personalizable 1-Clic + Portada PNG, GIF o Vídeo + Boombox Player',
+              '💬 Chat largo con historial guardado, notas de voz y fuentes externas (.ttf/.woff2)',
+              '📰 Bot automático de noticias Hip-Hop (US / Gringo, Latino & Mundial)',
+            ].map((item) => (
+              <div
+                key={item}
+                style={{
+                  background: 'rgba(21,20,27,0.88)',
+                  border: '1px solid rgba(139,32,255,0.28)',
+                  borderLeft: '3px solid #FFC400',
+                  borderRadius: 12,
+                  padding: '10px 13px',
+                  fontSize: '0.86rem',
+                  color: '#F5F5F5',
+                }}
+              >
+                {item}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Right Auth Card */}
+        <div className="card" style={{ padding: 24, borderTop: '3px solid #8B20FF', boxShadow: '0 24px 60px rgba(0,0,0,0.72)' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 18 }}>
+            <button
+              type="button"
+              className={`btn ${mode === 'login' ? 'btn-gold' : ''}`}
+              onClick={() => {
+                setMode('login');
+                setError('');
+              }}
+            >
+              {t.auth.loginTab}
+            </button>
+            <button
+              type="button"
+              className={`btn ${mode === 'register' ? 'btn-gold' : ''}`}
+              onClick={() => {
+                setMode('register');
+                setError('');
+              }}
+            >
+              {t.auth.registerTab}
+            </button>
+          </div>
+
+          {error && (
+            <div
+              style={{
+                background: 'rgba(239,68,68,0.16)',
+                border: '1px solid rgba(239,68,68,0.45)',
+                color: '#fca5a5',
+                borderRadius: 10,
+                padding: '9px 12px',
+                fontSize: '0.85rem',
+                marginBottom: 14,
+              }}
+            >
+              {error}
+            </div>
+          )}
+
+          {mode === 'login' ? (
+            <form onSubmit={handleLogin} style={{ display: 'grid', gap: 12 }}>
+              <div>
+                <label style={{ fontSize: '0.8rem', color: '#a1a1aa', display: 'block', marginBottom: 5 }}>
+                  {t.auth.identifierLabel}
+                </label>
+                <div style={{ position: 'relative' }}>
+                  <User size={16} style={{ position: 'absolute', left: 12, top: 12, color: '#71717a' }} />
+                  <input
+                    className="input"
+                    style={{ paddingLeft: 36 }}
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    placeholder={t.auth.identifierPlaceholder}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.8rem', color: '#a1a1aa', display: 'block', marginBottom: 5 }}>
+                  {t.auth.passwordLabel}
+                </label>
+                <div style={{ position: 'relative' }}>
+                  <Lock size={16} style={{ position: 'absolute', left: 12, top: 12, color: '#71717a' }} />
+                  <input
+                    type="password"
+                    className="input"
+                    style={{ paddingLeft: 36 }}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    required
+                  />
+                </div>
+              </div>
+
+              <button type="submit" className="btn btn-gold" disabled={loading} style={{ marginTop: 4 }}>
+                <Mic size={16} /> {loading ? '...' : t.auth.submitLogin}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleRegister} style={{ display: 'grid', gap: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <input
+                  className="input"
+                  placeholder={t.auth.usernameLabel}
+                  value={regForm.username}
+                  onChange={(e) => setRegForm({ ...regForm, username: e.target.value })}
+                  required
+                />
+                <input
+                  className="input"
+                  placeholder={t.auth.displayNameLabel}
+                  value={regForm.display_name}
+                  onChange={(e) => setRegForm({ ...regForm, display_name: e.target.value })}
+                  required
+                />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div style={{ position: 'relative' }}>
+                  <Mail size={14} style={{ position: 'absolute', left: 10, top: 13, color: '#71717a' }} />
+                  <input
+                    type="email"
+                    className="input"
+                    style={{ paddingLeft: 30 }}
+                    placeholder={t.auth.emailLabel}
+                    value={regForm.email}
+                    onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
+                  />
+                </div>
+                <div style={{ position: 'relative' }}>
+                  <Phone size={14} style={{ position: 'absolute', left: 10, top: 13, color: '#71717a' }} />
+                  <input
+                    className="input"
+                    style={{ paddingLeft: 30 }}
+                    placeholder={t.auth.phoneLabel}
+                    value={regForm.phone}
+                    onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <input
+                  className="input"
+                  placeholder={t.auth.mcAliasLabel}
+                  value={regForm.mc_alias}
+                  onChange={(e) => setRegForm({ ...regForm, mc_alias: e.target.value })}
+                />
+                <input
+                  className="input"
+                  placeholder={t.auth.locationLabel}
+                  value={regForm.location}
+                  onChange={(e) => setRegForm({ ...regForm, location: e.target.value })}
+                />
+              </div>
+              <input
+                type="password"
+                className="input"
+                placeholder={t.auth.passwordLabel}
+                value={regForm.password}
+                onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
+                required
+              />
+              <button type="submit" className="btn btn-gold" disabled={loading}>
+                <Sparkles size={16} /> {loading ? '...' : t.auth.submitRegister}
+              </button>
+            </form>
+          )}
+
+          {/* Third-party OAuth buttons */}
+          <div style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+            <div style={{ fontSize: '0.78rem', color: '#a1a1aa', marginBottom: 10, textAlign: 'center' }}>
+              {t.auth.thirdPartyTitle}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setOauthModal('google');
+                  setOauthEmail('mc_google@gmail.com');
+                  setOauthName('MC Google');
+                }}
+              >
+                <span style={{ color: '#f87171', fontWeight: 800 }}>G</span> Google
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setOauthModal('spotify');
+                  setOauthEmail('artist_spotify@rappers.fm');
+                  setOauthName('Spotify Beatmaker');
+                }}
+              >
+                <Headphones size={14} color="#22c55e" /> Spotify
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setOauthModal('apple');
+                  setOauthEmail('mc_icloud@icloud.com');
+                  setOauthName('Apple Studio MC');
+                }}
+              >
+                 Apple
+              </button>
+            </div>
+          </div>
+
+          {/* Demo accounts */}
+          <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+            <div style={{ fontSize: '0.76rem', color: '#a1a1aa', marginBottom: 8 }}>{t.auth.demoHint}</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {[
+                { id: 'kriss_barras', label: '@kriss_barras 🇨🇴' },
+                { id: 'dj_boombox_ny', label: '@dj_boombox_ny 🇺🇸' },
+                { id: 'la_reina_flow', label: '@la_reina_flow 🇦🇷' },
+              ].map((demo) => (
+                <button
+                  key={demo.id}
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ fontSize: '0.74rem' }}
+                  onClick={() => quickDemoLogin(demo.id)}
+                >
+                  {demo.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Simulated Interactive OAuth Modal */}
+      {oauthModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.75)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+            zIndex: 100,
+          }}
+        >
+          <div className="card" style={{ maxWidth: 400, width: '100%' }}>
+            <h3 className="font-display" style={{ fontSize: '1.45rem', margin: '0 0 6px 0', color: '#FFC400' }}>
+              Conectar con {oauthModal.toUpperCase()}
+            </h3>
+            <p style={{ fontSize: '0.84rem', color: '#a1a1aa', margin: '0 0 14px 0' }}>
+              Flujo OAuth local: elige o personaliza la cuenta externa para entrar al instante.
+            </p>
+            <form onSubmit={submitOauth} style={{ display: 'grid', gap: 10 }}>
+              <input
+                className="input"
+                type="email"
+                value={oauthEmail}
+                onChange={(e) => setOauthEmail(e.target.value)}
+                placeholder="Email de la cuenta"
+                required
+              />
+              <input
+                className="input"
+                value={oauthName}
+                onChange={(e) => setOauthName(e.target.value)}
+                placeholder="Nombre artístico / MC"
+                required
+              />
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 6 }}>
+                <button type="button" className="btn btn-sm" onClick={() => setOauthModal(null)}>
+                  Cancelar
+                </button>
+                <button type="submit" className="btn btn-gold btn-sm">
+                  Autorizar y Entrar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

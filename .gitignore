@@ -1,0 +1,26 @@
+node_modules/
+dist/
+android/
+ios/
+.env
+.env.local
+.env.*.local
+
+# Database & user uploads (keep local data private)
+server/data/*.db
+server/data/*.db-wal
+server/data/*.db-shm
+server/data/backups/
+server/uploads/media/*
+server/uploads/fonts/*
+!server/uploads/media/.gitkeep
+!server/uploads/fonts/.gitkeep
+
+# Signing keys (NEVER commit!)
+*.jks
+*.keystore
+key.properties
+
+# OS / logs
+.DS_Store
+*.log

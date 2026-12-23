@@ -1,0 +1,17 @@
+node_modules
+dist
+.git
+.github
+android
+ios
+server/data/*.db
+server/data/*.db-wal
+server/data/*.db-shm
+server/data/backups
+server/uploads/media/*
+server/uploads/fonts/*
+*.jks
+*.keystore
+*.log
+.env
+.env.*

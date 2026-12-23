@@ -1,0 +1,17 @@
+{
+  "name": "Rappers Socials",
+  "short_name": "Rappers Socials",
+  "description": "Rappers Socials — Hip-Hop Culture Network",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090D",
+  "theme_color": "#09090D",
+  "icons": [
+    {
+      "src": "/assets/rappers-socials-logo.jpg",
+      "sizes": "1024x1024",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
