@@ -1,4 +1,4 @@
-import { db } from './db.js';
+import { dbGet, dbRun } from './db.js';
 
 export const HIPHOP_NEWS_SOURCES = [
   // US / Gringo
@@ -132,11 +132,11 @@ export function parseRssOrAtom(xml, source) {
   return items;
 }
 
-function publishArticleAndPost(article, broadcastFn) {
-  const existing = db.prepare('SELECT id FROM news_articles WHERE url = ? OR title = ?').get(article.url, article.title);
+async function publishArticleAndPost(article, broadcastFn) {
+  const existing = await dbGet('SELECT id FROM news_articles WHERE url = ? OR title = ?', article.url, article.title);
   if (existing) return false;
 
-  const bot = db.prepare('SELECT id FROM users WHERE is_bot = 1 LIMIT 1').get();
+  const bot = await dbGet('SELECT id FROM users WHERE is_bot = 1 LIMIT 1');
   const now = Date.now();
   let postId = null;
 
@@ -157,29 +157,33 @@ function publishArticleAndPost(article, broadcastFn) {
 
     const postContent = `${regionBadge} • ${article.source_name}\n\n📰 ${article.title}\n\n${article.summary}`;
 
-    postId = db.prepare(`
+    postId = (
+      await dbRun(
+        `
       INSERT INTO posts (
         user_id, content, media_url, media_type, link_url, link_title, link_domain,
         is_news, news_region, news_source, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
-    `).run(
-      bot.id,
-      postContent,
-      article.image_url || '',
-      article.image_url ? 'image' : 'none',
-      article.url,
-      article.title,
-      domain,
-      article.region,
-      article.source_name,
-      article.published_at || now
+    `,
+        bot.id,
+        postContent,
+        article.image_url || '',
+        article.image_url ? 'image' : 'none',
+        article.url,
+        article.title,
+        domain,
+        article.region,
+        article.source_name,
+        article.published_at || now
+      )
     ).lastInsertRowid;
   }
 
-  db.prepare(`
+  await dbRun(
+    `
     INSERT INTO news_articles (title, summary, url, image_url, source_name, region, published_at, fetched_at, post_id)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
+  `,
     article.title,
     article.summary,
     article.url,
@@ -245,7 +249,7 @@ export async function syncHipHopNews(broadcastFn = null) {
       });
       liveFetched += items.length;
       for (const item of items.slice(0, 3)) {
-        if (publishArticleAndPost(item, broadcastFn)) {
+        if (await publishArticleAndPost(item, broadcastFn)) {
           newPublished++;
         }
       }
@@ -253,10 +257,10 @@ export async function syncHipHopNews(broadcastFn = null) {
   }
 
   // Ensure at least initial stories exist if offline or all feeds blocked
-  const totalStored = db.prepare('SELECT COUNT(*) as c FROM news_articles').get().c;
+  const totalStored = Number((await dbGet('SELECT COUNT(*) as c FROM news_articles'))?.c || 0);
   if (totalStored === 0) {
     for (const fallback of FALLBACK_STORIES) {
-      if (publishArticleAndPost({ ...fallback, published_at: Date.now() }, broadcastFn)) {
+      if (await publishArticleAndPost({ ...fallback, published_at: Date.now() }, broadcastFn)) {
         newPublished++;
       }
     }

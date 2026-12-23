@@ -1,213 +1,284 @@
 import { Router } from 'express';
-import { db } from '../db.js';
+import { dbAll, dbGet, dbRun } from '../db.js';
 import { requireAuth, sanitizeUser } from '../auth.js';
 import { inferMediaType, mediaUpload } from '../upload.js';
 
 const router = Router();
 
-router.get('/', requireAuth, (req, res) => {
-  const q = (req.query.q || '').trim().toLowerCase();
-  const rows = db.prepare('SELECT * FROM users ORDER BY is_bot ASC, id ASC').all();
-  const followingRows = db.prepare('SELECT following_id FROM follows WHERE follower_id = ?').all(req.user.id);
-  const followingSet = new Set(followingRows.map((r) => r.following_id));
+router.get('/', requireAuth, async (req, res) => {
+  try {
+    const q = (req.query.q || '').trim().toLowerCase();
+    const rows = await dbAll('SELECT * FROM users ORDER BY is_bot ASC, id ASC');
+    const followingRows = await dbAll('SELECT following_id FROM follows WHERE follower_id = ?', req.user.id);
+    const followingSet = new Set(followingRows.map((r) => r.following_id));
 
-  const users = rows
-    .map((r) => ({
-      ...sanitizeUser(r),
-      is_following: followingSet.has(r.id),
-    }))
-    .filter((u) => {
-      if (!q) return true;
-      return (
-        u.username.toLowerCase().includes(q) ||
-        u.display_name.toLowerCase().includes(q) ||
-        (u.mc_alias || '').toLowerCase().includes(q) ||
-        (u.location || '').toLowerCase().includes(q)
-      );
-    });
+    const users = rows
+      .map((r) => ({
+        ...sanitizeUser(r),
+        is_following: followingSet.has(r.id),
+      }))
+      .filter((u) => {
+        if (!q) return true;
+        return (
+          u.username.toLowerCase().includes(q) ||
+          u.display_name.toLowerCase().includes(q) ||
+          (u.mc_alias || '').toLowerCase().includes(q) ||
+          (u.location || '').toLowerCase().includes(q)
+        );
+      });
 
-  res.json({ users });
-});
-
-router.get('/tracks/library', requireAuth, (req, res) => {
-  const mine = db.prepare(`
-    SELECT t.*, u.display_name as uploader_name
-    FROM user_tracks t
-    JOIN users u ON u.id = t.user_id
-    WHERE t.user_id = ?
-    ORDER BY t.id DESC
-  `).all(req.user.id);
-
-  const community = db.prepare(`
-    SELECT t.*, u.display_name as uploader_name
-    FROM user_tracks t
-    JOIN users u ON u.id = t.user_id
-    WHERE t.user_id != ?
-    ORDER BY t.id DESC
-    LIMIT 20
-  `).all(req.user.id);
-
-  res.json({ mine, community });
-});
-
-router.get('/:id', requireAuth, (req, res) => {
-  const targetId = Number(req.params.id);
-  const row = db.prepare('SELECT * FROM users WHERE id = ?').get(targetId);
-  if (!row) return res.status(404).json({ error: 'Usuario no encontrado' });
-
-  const followersCount = db.prepare('SELECT COUNT(*) as c FROM follows WHERE following_id = ?').get(targetId).c;
-  const followingCount = db.prepare('SELECT COUNT(*) as c FROM follows WHERE follower_id = ?').get(targetId).c;
-  const isFollowing = !!db.prepare('SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?').get(req.user.id, targetId);
-
-  const tracks = db.prepare('SELECT * FROM user_tracks WHERE user_id = ? ORDER BY id DESC').all(targetId);
-  const gallery = db.prepare('SELECT * FROM gallery_items WHERE user_id = ? ORDER BY created_at DESC').all(targetId);
-  const storiesReels = db.prepare('SELECT * FROM stories_reels WHERE user_id = ? ORDER BY created_at DESC').all(targetId);
-
-  res.json({
-    user: {
-      ...sanitizeUser(row),
-      followers_count: followersCount,
-      following_count: followingCount,
-      is_following: isFollowing,
-    },
-    tracks,
-    gallery,
-    storiesReels,
-  });
-});
-
-router.put('/me', requireAuth, (req, res) => {
-  const {
-    display_name,
-    mc_alias,
-    bio,
-    location,
-    avatar_url,
-    cover_url,
-    cover_type,
-    wall_theme,
-  } = req.body || {};
-
-  const current = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-  const nextThemeJson = wall_theme ? JSON.stringify(wall_theme) : current.wall_theme_json;
-
-  db.prepare(`
-    UPDATE users SET
-      display_name = ?,
-      mc_alias = ?,
-      bio = ?,
-      location = ?,
-      avatar_url = ?,
-      cover_url = ?,
-      cover_type = ?,
-      wall_theme_json = ?
-    WHERE id = ?
-  `).run(
-    display_name ?? current.display_name,
-    mc_alias ?? current.mc_alias,
-    bio ?? current.bio,
-    location ?? current.location,
-    avatar_url ?? current.avatar_url,
-    cover_url ?? current.cover_url,
-    cover_type ?? current.cover_type,
-    nextThemeJson,
-    req.user.id
-  );
-
-  const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-  res.json({ user: sanitizeUser(updated) });
-});
-
-router.post('/me/upload-avatar', requireAuth, mediaUpload.single('file'), (req, res) => {
-  if (!req.file) return res.status(400).json({ error: 'Archivo requerido' });
-  const url = `/uploads/media/${req.file.filename}`;
-  db.prepare('UPDATE users SET avatar_url = ? WHERE id = ?').run(url, req.user.id);
-  const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-  res.json({ url, user: sanitizeUser(updated) });
-});
-
-router.post('/me/upload-cover', requireAuth, mediaUpload.single('file'), (req, res) => {
-  if (!req.file) return res.status(400).json({ error: 'Archivo requerido' });
-  const url = `/uploads/media/${req.file.filename}`;
-  const coverType = inferMediaType(req.file.mimetype, req.file.originalname);
-  const normalizedType = coverType === 'video' ? 'video' : coverType === 'gif' ? 'gif' : 'image';
-  db.prepare('UPDATE users SET cover_url = ?, cover_type = ? WHERE id = ?').run(url, normalizedType, req.user.id);
-  const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-  res.json({ url, cover_type: normalizedType, user: sanitizeUser(updated) });
-});
-
-router.post('/me/tracks', requireAuth, mediaUpload.single('file'), (req, res) => {
-  const { title, artist, bpm, audio_url } = req.body || {};
-  const finalUrl = req.file ? `/uploads/media/${req.file.filename}` : (audio_url || '').trim();
-  if (!finalUrl) return res.status(400).json({ error: 'Sube un audio o ingresa una URL' });
-
-  const info = db.prepare(`
-    INSERT INTO user_tracks (user_id, title, artist, audio_url, bpm, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(
-    req.user.id,
-    (title || req.file?.originalname || 'Untitled Beat').trim(),
-    (artist || req.user.display_name).trim(),
-    finalUrl,
-    Number(bpm) || 90,
-    Date.now()
-  );
-
-  const track = db.prepare('SELECT * FROM user_tracks WHERE id = ?').get(info.lastInsertRowid);
-  res.status(201).json({ track });
-});
-
-router.delete('/me/tracks/:trackId', requireAuth, (req, res) => {
-  db.prepare('DELETE FROM user_tracks WHERE id = ? AND user_id = ?').run(Number(req.params.trackId), req.user.id);
-  res.json({ ok: true });
-});
-
-router.post('/me/gallery', requireAuth, mediaUpload.single('file'), (req, res) => {
-  const { caption, media_url, media_type } = req.body || {};
-  const finalUrl = req.file ? `/uploads/media/${req.file.filename}` : (media_url || '').trim();
-  if (!finalUrl) return res.status(400).json({ error: 'Archivo o URL requerida' });
-
-  const inferred = req.file ? inferMediaType(req.file.mimetype, req.file.originalname) : (media_type || 'image');
-  const finalType = inferred === 'video' ? 'video' : 'image';
-
-  const info = db.prepare(`
-    INSERT INTO gallery_items (user_id, media_url, media_type, caption, created_at)
-    VALUES (?, ?, ?, ?, ?)
-  `).run(req.user.id, finalUrl, finalType, (caption || '').trim(), Date.now());
-
-  const item = db.prepare('SELECT * FROM gallery_items WHERE id = ?').get(info.lastInsertRowid);
-  res.status(201).json({ item });
-});
-
-router.delete('/me/gallery/:itemId', requireAuth, (req, res) => {
-  db.prepare('DELETE FROM gallery_items WHERE id = ? AND user_id = ?').run(Number(req.params.itemId), req.user.id);
-  res.json({ ok: true });
-});
-
-router.post('/:id/follow', requireAuth, (req, res) => {
-  const targetId = Number(req.params.id);
-  if (targetId === req.user.id) return res.status(400).json({ error: 'No puedes seguirte a ti mismo' });
-
-  const existing = db.prepare('SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?').get(req.user.id, targetId);
-  if (existing) {
-    db.prepare('DELETE FROM follows WHERE follower_id = ? AND following_id = ?').run(req.user.id, targetId);
-    return res.json({ following: false });
+    res.json({ users });
+  } catch (err) {
+    console.error('GET /users error:', err);
+    res.status(500).json({ error: 'Error al obtener usuarios' });
   }
+});
 
-  db.prepare('INSERT INTO follows (follower_id, following_id, created_at) VALUES (?, ?, ?)').run(req.user.id, targetId, Date.now());
-  db.prepare(`
-    INSERT INTO notifications (user_id, actor_id, type, title, body, link_tab, target_id, created_at)
-    VALUES (?, ?, 'follow', ?, ?, 'profile', ?, ?)
-  `).run(
-    targetId,
-    req.user.id,
-    `${req.user.display_name} comenzó a seguirte`,
-    `@${req.user.username} ahora sigue tu muro y tus lanzamientos`,
-    req.user.id,
-    Date.now()
-  );
+router.get('/tracks/library', requireAuth, async (req, res) => {
+  try {
+    const mine = await dbAll(
+      `
+      SELECT t.*, u.display_name as uploader_name
+      FROM user_tracks t
+      JOIN users u ON u.id = t.user_id
+      WHERE t.user_id = ?
+      ORDER BY t.id DESC
+    `,
+      req.user.id
+    );
 
-  res.json({ following: true });
+    const community = await dbAll(
+      `
+      SELECT t.*, u.display_name as uploader_name
+      FROM user_tracks t
+      JOIN users u ON u.id = t.user_id
+      WHERE t.user_id != ?
+      ORDER BY t.id DESC
+      LIMIT 20
+    `,
+      req.user.id
+    );
+
+    res.json({ mine, community });
+  } catch (err) {
+    console.error('GET /users/tracks/library error:', err);
+    res.status(500).json({ error: 'Error al obtener biblioteca musical' });
+  }
+});
+
+router.get('/:id', requireAuth, async (req, res) => {
+  try {
+    const targetId = Number(req.params.id);
+    const row = await dbGet('SELECT * FROM users WHERE id = ?', targetId);
+    if (!row) return res.status(404).json({ error: 'Usuario no encontrado' });
+
+    const followersCount = Number((await dbGet('SELECT COUNT(*) as c FROM follows WHERE following_id = ?', targetId))?.c || 0);
+    const followingCount = Number((await dbGet('SELECT COUNT(*) as c FROM follows WHERE follower_id = ?', targetId))?.c || 0);
+    const isFollowing = !!(await dbGet('SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?', req.user.id, targetId));
+
+    const tracks = await dbAll('SELECT * FROM user_tracks WHERE user_id = ? ORDER BY id DESC', targetId);
+    const gallery = await dbAll('SELECT * FROM gallery_items WHERE user_id = ? ORDER BY created_at DESC', targetId);
+    const storiesReels = await dbAll('SELECT * FROM stories_reels WHERE user_id = ? ORDER BY created_at DESC', targetId);
+
+    res.json({
+      user: {
+        ...sanitizeUser(row),
+        followers_count: followersCount,
+        following_count: followingCount,
+        is_following: isFollowing,
+      },
+      tracks,
+      gallery,
+      storiesReels,
+    });
+  } catch (err) {
+    console.error('GET /users/:id error:', err);
+    res.status(500).json({ error: 'Error al cargar perfil' });
+  }
+});
+
+router.put('/me', requireAuth, async (req, res) => {
+  try {
+    const {
+      display_name,
+      mc_alias,
+      bio,
+      location,
+      avatar_url,
+      cover_url,
+      cover_type,
+      wall_theme,
+    } = req.body || {};
+
+    const current = await dbGet('SELECT * FROM users WHERE id = ?', req.user.id);
+    const nextThemeJson = wall_theme ? JSON.stringify(wall_theme) : current.wall_theme_json;
+
+    await dbRun(
+      `
+      UPDATE users SET
+        display_name = ?,
+        mc_alias = ?,
+        bio = ?,
+        location = ?,
+        avatar_url = ?,
+        cover_url = ?,
+        cover_type = ?,
+        wall_theme_json = ?
+      WHERE id = ?
+    `,
+      display_name ?? current.display_name,
+      mc_alias ?? current.mc_alias,
+      bio ?? current.bio,
+      location ?? current.location,
+      avatar_url ?? current.avatar_url,
+      cover_url ?? current.cover_url,
+      cover_type ?? current.cover_type,
+      nextThemeJson,
+      req.user.id
+    );
+
+    const updated = await dbGet('SELECT * FROM users WHERE id = ?', req.user.id);
+    res.json({ user: sanitizeUser(updated) });
+  } catch (err) {
+    console.error('PUT /users/me error:', err);
+    res.status(500).json({ error: 'Error al actualizar perfil' });
+  }
+});
+
+router.post('/me/upload-avatar', requireAuth, mediaUpload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Archivo requerido' });
+    const url = `/uploads/media/${req.file.filename}`;
+    await dbRun('UPDATE users SET avatar_url = ? WHERE id = ?', url, req.user.id);
+    const updated = await dbGet('SELECT * FROM users WHERE id = ?', req.user.id);
+    res.json({ url, user: sanitizeUser(updated) });
+  } catch (err) {
+    console.error('POST /users/me/upload-avatar error:', err);
+    res.status(500).json({ error: 'Error al subir avatar' });
+  }
+});
+
+router.post('/me/upload-cover', requireAuth, mediaUpload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Archivo requerido' });
+    const url = `/uploads/media/${req.file.filename}`;
+    const coverType = inferMediaType(req.file.mimetype, req.file.originalname);
+    const normalizedType = coverType === 'video' ? 'video' : coverType === 'gif' ? 'gif' : 'image';
+    await dbRun('UPDATE users SET cover_url = ?, cover_type = ? WHERE id = ?', url, normalizedType, req.user.id);
+    const updated = await dbGet('SELECT * FROM users WHERE id = ?', req.user.id);
+    res.json({ url, cover_type: normalizedType, user: sanitizeUser(updated) });
+  } catch (err) {
+    console.error('POST /users/me/upload-cover error:', err);
+    res.status(500).json({ error: 'Error al subir portada' });
+  }
+});
+
+router.post('/me/tracks', requireAuth, mediaUpload.single('file'), async (req, res) => {
+  try {
+    const { title, artist, bpm, audio_url } = req.body || {};
+    const finalUrl = req.file ? `/uploads/media/${req.file.filename}` : (audio_url || '').trim();
+    if (!finalUrl) return res.status(400).json({ error: 'Sube un audio o ingresa una URL' });
+
+    const info = await dbRun(
+      `
+      INSERT INTO user_tracks (user_id, title, artist, audio_url, bpm, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `,
+      req.user.id,
+      (title || req.file?.originalname || 'Untitled Beat').trim(),
+      (artist || req.user.display_name).trim(),
+      finalUrl,
+      Number(bpm) || 90,
+      Date.now()
+    );
+
+    const track = await dbGet('SELECT * FROM user_tracks WHERE id = ?', info.lastInsertRowid);
+    res.status(201).json({ track });
+  } catch (err) {
+    console.error('POST /users/me/tracks error:', err);
+    res.status(500).json({ error: 'Error al guardar track' });
+  }
+});
+
+router.delete('/me/tracks/:trackId', requireAuth, async (req, res) => {
+  try {
+    await dbRun('DELETE FROM user_tracks WHERE id = ? AND user_id = ?', Number(req.params.trackId), req.user.id);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /users/me/tracks error:', err);
+    res.status(500).json({ error: 'Error al eliminar track' });
+  }
+});
+
+router.post('/me/gallery', requireAuth, mediaUpload.single('file'), async (req, res) => {
+  try {
+    const { caption, media_url, media_type } = req.body || {};
+    const finalUrl = req.file ? `/uploads/media/${req.file.filename}` : (media_url || '').trim();
+    if (!finalUrl) return res.status(400).json({ error: 'Archivo o URL requerida' });
+
+    const inferred = req.file ? inferMediaType(req.file.mimetype, req.file.originalname) : (media_type || 'image');
+    const finalType = inferred === 'video' ? 'video' : 'image';
+
+    const info = await dbRun(
+      `
+      INSERT INTO gallery_items (user_id, media_url, media_type, caption, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `,
+      req.user.id,
+      finalUrl,
+      finalType,
+      (caption || '').trim(),
+      Date.now()
+    );
+
+    const item = await dbGet('SELECT * FROM gallery_items WHERE id = ?', info.lastInsertRowid);
+    res.status(201).json({ item });
+  } catch (err) {
+    console.error('POST /users/me/gallery error:', err);
+    res.status(500).json({ error: 'Error al subir a galería' });
+  }
+});
+
+router.delete('/me/gallery/:itemId', requireAuth, async (req, res) => {
+  try {
+    await dbRun('DELETE FROM gallery_items WHERE id = ? AND user_id = ?', Number(req.params.itemId), req.user.id);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /users/me/gallery error:', err);
+    res.status(500).json({ error: 'Error al eliminar de galería' });
+  }
+});
+
+router.post('/:id/follow', requireAuth, async (req, res) => {
+  try {
+    const targetId = Number(req.params.id);
+    if (targetId === req.user.id) return res.status(400).json({ error: 'No puedes seguirte a ti mismo' });
+
+    const existing = await dbGet('SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?', req.user.id, targetId);
+    if (existing) {
+      await dbRun('DELETE FROM follows WHERE follower_id = ? AND following_id = ?', req.user.id, targetId);
+      return res.json({ following: false });
+    }
+
+    await dbRun('INSERT INTO follows (follower_id, following_id, created_at) VALUES (?, ?, ?)', req.user.id, targetId, Date.now());
+    await dbRun(
+      `
+      INSERT INTO notifications (user_id, actor_id, type, title, body, link_tab, target_id, created_at)
+      VALUES (?, ?, 'follow', ?, ?, 'profile', ?, ?)
+    `,
+      targetId,
+      req.user.id,
+      `${req.user.display_name} comenzó a seguirte`,
+      `@${req.user.username} ahora sigue tu muro y tus lanzamientos`,
+      req.user.id,
+      Date.now()
+    );
+
+    res.json({ following: true });
+  } catch (err) {
+    console.error('POST /users/:id/follow error:', err);
+    res.status(500).json({ error: 'Error al seguir usuario' });
+  }
 });
 
 export default router;

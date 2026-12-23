@@ -1,44 +1,46 @@
-# Guía 100% Gratuita: Publicar en Internet + Compilar APK/AAB Firmada
+# Guía 100% Gratuita: Turso Cloud + Publicar en Internet + APK/AAB Firmada
 
 Todo este flujo usa **herramientas y URLs gratuitas** (sin comprar dominio).
 
 ---
 
-## Parte 1 — Subir el código a GitHub (Gratis)
+## Parte 1 — Base de Datos Persistente Gratis (Turso Cloud)
 
-Desde la carpeta del proyecto:
-```bash
-cd "$HOME/app de chat"
-git init
-git add .
-git commit -m "Rappers Socials producción limpia"
-```
-Crea un repositorio vacío en [github.com/new](https://github.com/new) y súbelo:
-```bash
-git remote add origin https://github.com/TU_USUARIO/rappers-socials.git
-git branch -M main
-git push -u origin main
-```
-*(El `.gitignore` ya protege tu base de datos local, archivos subidos, `.env` y llaves `.jks`.)*
+Tu backend ahora soporta **Turso (SQLite en la nube)** de forma automática mediante `@libsql/client/web`.
+- **Si configuras** `TURSO_DATABASE_URL` y `TURSO_AUTH_TOKEN`, tus usuarios, posts, comentarios, grupos, páginas, chat, fuentes y tracks quedan guardados **permanentemente en la nube** aunque el servidor se duerma o se reinicie.
+- **Si las dejas vacías**, usa SQLite local (`server/data/rappers_socials.db`).
+
+### Pasos en Turso (gratis, sin tarjeta)
+1. Crea cuenta en [turso.tech](https://turso.tech).
+2. Crea una base de datos llamada `rappers-socials`.
+3. Copia tu **`Database URL`** (`libsql://...`).
+4. Genera y copia tu **`Auth Token`**.
+5. Agrega ambas como variables de entorno en tu hosting (o en tu `.env` local — **nunca las subas a GitHub**):
+   - `TURSO_DATABASE_URL` = `libsql://...`
+   - `TURSO_AUTH_TOKEN` = `eyJ...`
 
 ---
 
 ## Parte 2 — Publicarla en Internet con URL HTTPS Gratis (sin dominio)
 
-### Opción A: Render Free (`https://tu-app.onrender.com`)
-1. Crea cuenta gratis en [render.com](https://render.com) (sin pagar dominio).
-2. Pulsa **New → Blueprint** y elige tu repo de GitHub (detectará automáticamente [render.yaml](render.yaml) y [Dockerfile](Dockerfile)).
-3. Al desplegar te dará una URL gratis `https://rappers-socials.onrender.com` con HTTPS y WebSockets.
+Ya tienes [Dockerfile](Dockerfile) listo en el repo (`nestoranzola481-cyber/Rapers-Socials`).
 
-> **Importante del plan gratuito de Render:** el servidor se duerme tras ~15 min sin visitas (tarda unos segundos en despertar) y el disco es temporal (si se reinicia, se reinicia la BD SQLite).
+### Opción A: Blitz.cloud (Docker gratis, sin tarjeta)
+1. Crea cuenta en [blitz.cloud](https://blitz.cloud).
+2. Conecta o despliega el `Dockerfile` de tu repo.
+3. Configura las variables: `NODE_ENV=production`, `SEED_DEMO=false`, `PORT=7860`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`.
+4. Te da un subdominio gratis `.prod.page`.
 
-### Opción B: Hugging Face Spaces Free (`https://tu-usuario-rappers-socials.hf.space`)
-1. Crea cuenta gratis en [huggingface.co](https://huggingface.co) (no pide tarjeta).
-2. **New Space → SDK: Docker → Blank** (público).
-3. Sube el repo con nuestro [Dockerfile](Dockerfile) y configura la variable `PORT=7860` y `SEED_DEMO=false`.
-4. Te da una URL permanente `https://TU_USUARIO-rappers-socials.hf.space`.
+### Opción B: SnapDeploy (Docker gratis, sin tarjeta)
+1. Crea cuenta en [snapdeploy.dev](https://snapdeploy.dev) (100 horas/mes gratis).
+2. Despliega desde tu `Dockerfile` con las mismas variables de entorno.
 
-*(Opcional si quieres usar **Spotify API oficial**: agrega `SPOTIFY_CLIENT_ID` y `SPOTIFY_CLIENT_SECRET` en las variables de entorno del hosting. Sin ellas sigue funcionando con vistas previas de 30s + enlace directo.)*
+### Opción C: Cloudflare Tunnel (desde tu propio teléfono/PC, sin tarjeta ni cuentas)
+Permite compartir tu app desde cualquier red al instante usando `cloudflared` (solo necesitas que el servidor y el túnel estén encendidos).
+
+> **Nota sobre "dormirse":** en planes gratis, si nadie entra por 15–30 minutos, el servidor entra en reposo y **despierta solo** cuando alguien abre la URL (tarda 20–60 s). Con **Turso Cloud**, ningún dato de usuario se pierde al dormir o reiniciar.
+
+*(Opcional para Spotify API oficial: agrega `SPOTIFY_CLIENT_ID` y `SPOTIFY_CLIENT_SECRET` en las variables de entorno. Sin ellas usa vistas previas de 30s + enlace directo.)*
 
 ---
 
@@ -68,7 +70,7 @@ En tu repositorio: **Settings → Secrets and variables → Actions → New repo
 ### C) Ejecutar la compilación
 1. Ve a tu repo en GitHub → pestaña **Actions**.
 2. Elige **Build Android APK & AAB** → **Run workflow**.
-3. En `api_url`, pega la URL gratis de tu servidor (ej: `https://rappers-socials.onrender.com`).
+3. En `api_url`, pega la URL HTTPS pública de tu servidor.
 4. Al terminar (~4-6 min), descarga los archivos en **Artifacts**:
    - `rappers-socials-release-signed-apk` → instálala gratis directo en Android.
    - `rappers-socials-release-signed-aab` → lista para subir a Google Play Store.
@@ -76,9 +78,5 @@ En tu repositorio: **Settings → Secrets and variables → Actions → New repo
 ---
 
 ## Nota sobre Google Play Store
-- El hosting, GitHub Actions, Capacitor, la firma y distribuir el **`.apk`** directamente (o en GitHub Releases) son **100% gratis**.
-- El único costo inevitable es el registro de desarrollador de **Google Play Console** (**\$25** pago único que cobra Google directamente).
-- Antes de publicar en Play Store necesitarás:
-  - URL pública de Política de Privacidad (puedes alojarla gratis en GitHub Pages).
-  - Ícono 512×512 PNG, gráfico destacado 1024×500 y capturas.
-  - En cuentas personales nuevas, Google exige 12 evaluadores durante 14 días en prueba cerrada.
+- Turso gratis, el hosting Docker gratis, GitHub Actions, Capacitor, la firma y distribuir el **`.apk`** directamente son **100% gratis**.
+- El único costo inevitable si luego quieres publicarla en la tienda oficial es el registro de desarrollador de **Google Play Console** (**\$25** pago único que cobra Google directamente).

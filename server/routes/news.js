@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { db } from '../db.js';
+import { dbAll, dbGet, dbRun } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { getNewsSyncReport, HIPHOP_NEWS_SOURCES, syncHipHopNews } from '../newsFetcher.js';
 
@@ -11,7 +11,7 @@ async function translateTextServer(text, targetLang = 'es') {
   const lang = ['es', 'en', 'pt', 'fr'].includes(targetLang) ? targetLang : 'es';
   const cacheKey = crypto.createHash('sha256').update(`${lang}:${clean}`).digest('hex');
 
-  const cached = db.prepare('SELECT translated_text FROM text_translations WHERE cache_key = ?').get(cacheKey);
+  const cached = await dbGet('SELECT translated_text FROM text_translations WHERE cache_key = ?', cacheKey);
   if (cached) return cached.translated_text;
 
   let translated = '';
@@ -50,9 +50,13 @@ async function translateTextServer(text, targetLang = 'es') {
     throw new Error('No se pudo conectar con el servicio de traducción en este momento');
   }
 
-  db.prepare(
-    'INSERT OR REPLACE INTO text_translations (cache_key, target_lang, translated_text, created_at) VALUES (?, ?, ?, ?)'
-  ).run(cacheKey, lang, translated, Date.now());
+  await dbRun(
+    'INSERT OR REPLACE INTO text_translations (cache_key, target_lang, translated_text, created_at) VALUES (?, ?, ?, ?)',
+    cacheKey,
+    lang,
+    translated,
+    Date.now()
+  );
 
   return translated;
 }
@@ -60,23 +64,28 @@ async function translateTextServer(text, targetLang = 'es') {
 export function createNewsRouter(broadcastFn) {
   const router = Router();
 
-  router.get('/', requireAuth, (req, res) => {
-    const { region = 'all' } = req.query;
-    const rows = region === 'all'
-      ? db.prepare('SELECT * FROM news_articles ORDER BY published_at DESC LIMIT 60').all()
-      : db.prepare('SELECT * FROM news_articles WHERE region = ? ORDER BY published_at DESC LIMIT 60').all(region);
+  router.get('/', requireAuth, async (req, res) => {
+    try {
+      const { region = 'all' } = req.query;
+      const rows = region === 'all'
+        ? await dbAll('SELECT * FROM news_articles ORDER BY published_at DESC LIMIT 60')
+        : await dbAll('SELECT * FROM news_articles WHERE region = ? ORDER BY published_at DESC LIMIT 60', region);
 
-    res.json({
-      articles: rows,
-      report: getNewsSyncReport(),
-      sources: HIPHOP_NEWS_SOURCES,
-    });
+      res.json({
+        articles: rows,
+        report: getNewsSyncReport(),
+        sources: HIPHOP_NEWS_SOURCES,
+      });
+    } catch (err) {
+      console.error('GET /news error:', err);
+      res.status(500).json({ error: 'Error al cargar noticias' });
+    }
   });
 
   router.post('/sync', requireAuth, async (_req, res) => {
     try {
       const report = await syncHipHopNews(broadcastFn);
-      const articles = db.prepare('SELECT * FROM news_articles ORDER BY published_at DESC LIMIT 60').all();
+      const articles = await dbAll('SELECT * FROM news_articles ORDER BY published_at DESC LIMIT 60');
       res.json({ report, articles });
     } catch (err) {
       res.status(500).json({ error: err.message });

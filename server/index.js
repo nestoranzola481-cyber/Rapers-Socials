@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import { WebSocketServer } from 'ws';
-import { initDatabase, UPLOADS_DIR } from './db.js';
+import { initDatabase, isTursoEnabled, UPLOADS_DIR } from './db.js';
 import { getUserByToken } from './auth.js';
 import { startNewsScheduler } from './newsFetcher.js';
 import authRoutes from './routes/auth.js';
@@ -19,7 +19,7 @@ import musicRoutes from './routes/music.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3001);
 
-initDatabase();
+await initDatabase();
 
 const app = express();
 const allowedOrigins = (process.env.CORS_ORIGIN || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -33,29 +33,33 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 // Map userId -> Set<WebSocket>
 const clientsByUser = new Map();
 
-wss.on('connection', (ws, req) => {
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  const token = url.searchParams.get('token');
-  const user = getUserByToken(token);
+wss.on('connection', async (ws, req) => {
+  try {
+    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const token = url.searchParams.get('token');
+    const user = await getUserByToken(token);
 
-  if (!user) {
-    ws.close(4001, 'Unauthorized');
-    return;
-  }
-
-  ws.userId = user.id;
-  if (!clientsByUser.has(user.id)) clientsByUser.set(user.id, new Set());
-  clientsByUser.get(user.id).add(ws);
-
-  ws.send(JSON.stringify({ type: 'connected', userId: user.id }));
-
-  ws.on('close', () => {
-    const set = clientsByUser.get(user.id);
-    if (set) {
-      set.delete(ws);
-      if (set.size === 0) clientsByUser.delete(user.id);
+    if (!user) {
+      ws.close(4001, 'Unauthorized');
+      return;
     }
-  });
+
+    ws.userId = user.id;
+    if (!clientsByUser.has(user.id)) clientsByUser.set(user.id, new Set());
+    clientsByUser.get(user.id).add(ws);
+
+    ws.send(JSON.stringify({ type: 'connected', userId: user.id }));
+
+    ws.on('close', () => {
+      const set = clientsByUser.get(user.id);
+      if (set) {
+        set.delete(ws);
+        if (set.size === 0) clientsByUser.delete(user.id);
+      }
+    });
+  } catch {
+    ws.close(1011, 'Server error');
+  }
 });
 
 function broadcastAll(payload) {
@@ -83,7 +87,12 @@ function broadcastToUsers(userIds, payload) {
 }
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, app: 'Rappers Socials', timestamp: Date.now() });
+  res.json({
+    ok: true,
+    app: 'Rappers Socials',
+    database: isTursoEnabled ? 'turso-cloud' : 'sqlite-local',
+    timestamp: Date.now(),
+  });
 });
 
 app.use('/api/auth', authRoutes);
@@ -116,5 +125,6 @@ server.on('error', (err) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`🎤 Rappers Socials API + WebSocket running on http://localhost:${PORT}`);
+  const mode = isTursoEnabled ? 'Turso Cloud (libSQL)' : 'SQLite Local';
+  console.log(`🎤 Rappers Socials API + WebSocket running on http://localhost:${PORT} [${mode}]`);
 });

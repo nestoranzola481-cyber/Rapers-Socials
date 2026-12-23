@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { db } from './db.js';
+import { dbGet, dbRun } from './db.js';
 
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -16,23 +16,31 @@ export function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(derived, keyBuf);
 }
 
-export function createSession(userId) {
+export async function createSession(userId) {
   const token = crypto.randomBytes(32).toString('hex');
   const now = Date.now();
   const expiresAt = now + 1000 * 60 * 60 * 24 * 30; // 30 days
-  db.prepare(
-    'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
-  ).run(token, userId, now, expiresAt);
+  await dbRun(
+    'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
+    token,
+    userId,
+    now,
+    expiresAt
+  );
   return token;
 }
 
-export function getUserByToken(token) {
+export async function getUserByToken(token) {
   if (!token) return null;
-  const row = db.prepare(`
+  const row = await dbGet(
+    `
     SELECT u.* FROM sessions s
     JOIN users u ON u.id = s.user_id
     WHERE s.token = ? AND s.expires_at > ?
-  `).get(token, Date.now());
+  `,
+    token,
+    Date.now()
+  );
   return row ? sanitizeUser(row) : null;
 }
 
@@ -60,14 +68,19 @@ export function sanitizeUser(row) {
   };
 }
 
-export function requireAuth(req, res, next) {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : req.query.token;
-  const user = getUserByToken(token);
-  if (!user) {
-    return res.status(401).json({ error: 'Unauthorized / Inicia sesión primero' });
+export async function requireAuth(req, res, next) {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : req.query.token;
+    const user = await getUserByToken(token);
+    if (!user) {
+      return res.status(401).json({ error: 'Unauthorized / Inicia sesión primero' });
+    }
+    req.user = user;
+    req.token = token;
+    next();
+  } catch (err) {
+    console.error('Auth error:', err);
+    res.status(500).json({ error: 'Error de autenticación en base de datos' });
   }
-  req.user = user;
-  req.token = token;
-  next();
 }
