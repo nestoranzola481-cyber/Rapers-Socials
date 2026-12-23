@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { dbAll, dbGet, dbRun } from '../db.js';
 import { requireAuth } from '../auth.js';
-import { fontUpload, inferMediaType, mediaUpload } from '../upload.js';
+import { fontUpload, inferMediaType, mediaUpload, storeUploadedFile } from '../upload.js';
 
 export function createChatRouter(broadcastToUsers) {
   const router = Router();
@@ -157,7 +157,7 @@ export function createChatRouter(broadcastToUsers) {
         font_color = '#f4f4f5',
       } = req.body || {};
 
-      const finalMediaUrl = req.file ? `/uploads/media/${req.file.filename}` : media_url.trim();
+      const finalMediaUrl = req.file ? await storeUploadedFile(req.file, 'media') : media_url.trim();
       const finalMediaType = req.file
         ? inferMediaType(req.file.mimetype, req.file.originalname)
         : finalMediaUrl
@@ -302,7 +302,7 @@ export function createChatRouter(broadcastToUsers) {
       if (!req.file) return res.status(400).json({ error: 'Sube un archivo .ttf, .otf, .woff o .woff2' });
       const rawName = (req.body?.name || req.file.originalname.replace(/\.[^.]+$/, '')).trim();
       const fontFamily = `Custom_${rawName.replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now()}`;
-      const sourceUrl = `/uploads/fonts/${req.file.filename}`;
+      const sourceUrl = await storeUploadedFile(req.file, 'fonts');
 
       const info = await dbRun(
         `

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { dbAll, dbGet, dbRun } from '../db.js';
 import { requireAuth, sanitizeUser } from '../auth.js';
-import { inferMediaType, mediaUpload } from '../upload.js';
+import { inferMediaType, mediaUpload, storeUploadedFile } from '../upload.js';
 
 const router = Router();
 
@@ -148,7 +148,7 @@ router.put('/me', requireAuth, async (req, res) => {
 router.post('/me/upload-avatar', requireAuth, mediaUpload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Archivo requerido' });
-    const url = `/uploads/media/${req.file.filename}`;
+    const url = await storeUploadedFile(req.file, 'media');
     await dbRun('UPDATE users SET avatar_url = ? WHERE id = ?', url, req.user.id);
     const updated = await dbGet('SELECT * FROM users WHERE id = ?', req.user.id);
     res.json({ url, user: sanitizeUser(updated) });
@@ -161,7 +161,7 @@ router.post('/me/upload-avatar', requireAuth, mediaUpload.single('file'), async 
 router.post('/me/upload-cover', requireAuth, mediaUpload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Archivo requerido' });
-    const url = `/uploads/media/${req.file.filename}`;
+    const url = await storeUploadedFile(req.file, 'media');
     const coverType = inferMediaType(req.file.mimetype, req.file.originalname);
     const normalizedType = coverType === 'video' ? 'video' : coverType === 'gif' ? 'gif' : 'image';
     await dbRun('UPDATE users SET cover_url = ?, cover_type = ? WHERE id = ?', url, normalizedType, req.user.id);
@@ -176,7 +176,7 @@ router.post('/me/upload-cover', requireAuth, mediaUpload.single('file'), async (
 router.post('/me/tracks', requireAuth, mediaUpload.single('file'), async (req, res) => {
   try {
     const { title, artist, bpm, audio_url } = req.body || {};
-    const finalUrl = req.file ? `/uploads/media/${req.file.filename}` : (audio_url || '').trim();
+    const finalUrl = req.file ? await storeUploadedFile(req.file, 'media') : (audio_url || '').trim();
     if (!finalUrl) return res.status(400).json({ error: 'Sube un audio o ingresa una URL' });
 
     const info = await dbRun(
@@ -213,7 +213,7 @@ router.delete('/me/tracks/:trackId', requireAuth, async (req, res) => {
 router.post('/me/gallery', requireAuth, mediaUpload.single('file'), async (req, res) => {
   try {
     const { caption, media_url, media_type } = req.body || {};
-    const finalUrl = req.file ? `/uploads/media/${req.file.filename}` : (media_url || '').trim();
+    const finalUrl = req.file ? await storeUploadedFile(req.file, 'media') : (media_url || '').trim();
     if (!finalUrl) return res.status(400).json({ error: 'Archivo o URL requerida' });
 
     const inferred = req.file ? inferMediaType(req.file.mimetype, req.file.originalname) : (media_type || 'image');

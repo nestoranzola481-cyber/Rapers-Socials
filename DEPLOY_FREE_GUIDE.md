@@ -21,7 +21,24 @@ Tu backend ahora soporta **Turso (SQLite en la nube)** de forma automática medi
 
 ---
 
-## Parte 2 — Publicarla en Internet con URL HTTPS Gratis (sin dominio)
+## Parte 2 — Almacenamiento Permanente de Archivos (Cloudinary Gratis)
+
+Tu backend sube automáticamente **fotos, GIF, videos, MP3/WAV y fuentes** a **Cloudinary** cuando detecta las variables de entorno (sin tarjeta y sin instalar paquetes extra). Si se dejan vacías, guarda en disco local.
+
+### Pasos en Cloudinary (gratis, sin tarjeta)
+1. Crea cuenta en [cloudinary.com](https://cloudinary.com).
+2. En el **Dashboard**, copia:
+   - `CLOUDINARY_CLOUD_NAME`
+   - `CLOUDINARY_API_KEY`
+   - `CLOUDINARY_API_SECRET`
+   *(O solo `CLOUDINARY_URL=cloudinary://api_key:api_secret@cloud_name`.)*
+3. Agrégalas en tu hosting junto con `TURSO_DATABASE_URL` y `TURSO_AUTH_TOKEN`.
+4. Verifica en `https://TU-URL/api/health` que responda:
+   `"database": "turso-cloud"` y `"storage": "cloudinary"`.
+
+---
+
+## Parte 3 — Publicarla en Internet con URL HTTPS Gratis (sin dominio)
 
 Ya tienes [Dockerfile](Dockerfile) listo en el repo (`nestoranzola481-cyber/Rapers-Socials`).
 

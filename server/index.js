@@ -6,6 +6,7 @@ import express from 'express';
 import cors from 'cors';
 import { WebSocketServer } from 'ws';
 import { initDatabase, isTursoEnabled, UPLOADS_DIR } from './db.js';
+import { getStorageMode } from './upload.js';
 import { getUserByToken } from './auth.js';
 import { startNewsScheduler } from './newsFetcher.js';
 import authRoutes from './routes/auth.js';
@@ -91,6 +92,7 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     app: 'Rappers Socials',
     database: isTursoEnabled ? 'turso-cloud' : 'sqlite-local',
+    storage: getStorageMode(),
     timestamp: Date.now(),
   });
 });
@@ -126,5 +128,5 @@ server.on('error', (err) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   const mode = isTursoEnabled ? 'Turso Cloud (libSQL)' : 'SQLite Local';
-  console.log(`🎤 Rappers Socials API + WebSocket running on http://localhost:${PORT} [${mode}]`);
+  console.log(`🎤 Rappers Socials API + WebSocket running on http://localhost:${PORT} [DB: ${mode} | Storage: ${getStorageMode()}]`);
 });

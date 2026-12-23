@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { dbAll, dbGet, dbRun } from '../db.js';
 import { requireAuth } from '../auth.js';
-import { inferMediaType, mediaUpload } from '../upload.js';
+import { inferMediaType, mediaUpload, storeUploadedFile } from '../upload.js';
 
 const router = Router();
 
@@ -104,7 +104,7 @@ router.post('/', requireAuth, mediaUpload.single('file'), async (req, res) => {
       page_id = null,
     } = req.body || {};
 
-    const finalMediaUrl = req.file ? `/uploads/media/${req.file.filename}` : media_url.trim();
+    const finalMediaUrl = req.file ? await storeUploadedFile(req.file, 'media') : media_url.trim();
     const finalMediaType = req.file
       ? inferMediaType(req.file.mimetype, req.file.originalname)
       : finalMediaUrl
@@ -322,7 +322,7 @@ router.get('/stories-reels', requireAuth, async (_req, res) => {
 router.post('/stories-reels', requireAuth, mediaUpload.single('file'), async (req, res) => {
   try {
     const { kind = 'reel', caption = '', audio_title = '', media_url = '', media_type = 'image' } = req.body || {};
-    const finalUrl = req.file ? `/uploads/media/${req.file.filename}` : media_url.trim();
+    const finalUrl = req.file ? await storeUploadedFile(req.file, 'media') : media_url.trim();
     if (!finalUrl) return res.status(400).json({ error: 'Sube una imagen o video para tu Story/Reel' });
 
     const inferred = req.file ? inferMediaType(req.file.mimetype, req.file.originalname) : media_type;
