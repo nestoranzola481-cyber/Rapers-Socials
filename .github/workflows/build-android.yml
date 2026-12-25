@@ -46,6 +46,82 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Generate Android App Icon & Splash Screen from logo
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - << 'PY'
+          import pathlib
+          from PIL import Image, ImageDraw
+
+          res_dir = pathlib.Path("android/app/src/main/res")
+          src = Image.open("resources/apk-icon.jpg").convert("RGBA")
+
+          # Ensure square crop
+          side = min(src.size)
+          left = (src.width - side) // 2
+          top = (src.height - side) // 2
+          src = src.crop((left, top, left + side, top + side))
+
+          # Set adaptive icon background to match dark theme (#09090D)
+          bg_xml = res_dir / "values" / "ic_launcher_background.xml"
+          if bg_xml.exists():
+              bg_xml.write_text(
+                  '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#09090D</color>\n</resources>\n',
+                  encoding="utf-8",
+              )
+
+          densities = {
+              "mdpi": 48,
+              "hdpi": 72,
+              "xhdpi": 96,
+              "xxhdpi": 144,
+              "xxxhdpi": 192,
+          }
+          fg_densities = {
+              "mdpi": 108,
+              "hdpi": 162,
+              "xhdpi": 216,
+              "xxhdpi": 324,
+              "xxxhdpi": 432,
+          }
+
+          for name, size in densities.items():
+              mdir = res_dir / f"mipmap-{name}"
+              mdir.mkdir(parents=True, exist_ok=True)
+
+              # Standard square launcher icon
+              sq = src.resize((size, size), Image.Resampling.LANCZOS)
+              sq.save(mdir / "ic_launcher.png")
+
+              # Circular launcher icon
+              mask = Image.new("L", (size, size), 0)
+              ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+              rnd = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+              rnd.paste(sq, (0, 0), mask)
+              rnd.save(mdir / "ic_launcher_round.png")
+
+              # Adaptive foreground (72% scale centered inside 108dp safe zone)
+              fsize = fg_densities[name]
+              inner = int(fsize * 0.72)
+              offset = (fsize - inner) // 2
+              fg = Image.new("RGBA", (fsize, fsize), (0, 0, 0, 0))
+              fg_logo = src.resize((inner, inner), Image.Resampling.LANCZOS)
+              fg.paste(fg_logo, (offset, offset), fg_logo)
+              fg.save(mdir / "ic_launcher_foreground.png")
+
+          # Replace any splash.png files with centered logo on dark #09090D background
+          for splash_path in res_dir.rglob("splash.png"):
+              with Image.open(splash_path) as existing:
+                  w, h = existing.size
+              canvas = Image.new("RGBA", (w, h), (9, 9, 13, 255))
+              logo_dim = max(64, int(min(w, h) * 0.45))
+              slogo = src.resize((logo_dim, logo_dim), Image.Resampling.LANCZOS)
+              canvas.paste(slogo, ((w - logo_dim) // 2, (h - logo_dim) // 2), slogo)
+              canvas.convert("RGB").save(splash_path)
+
+          print("Generated Android icons & splash screens successfully")
+          PY
+
       - name: Configure Android Microphone, Camera & Media permissions
         run: |
           python3 - << 'PY'
