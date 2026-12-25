@@ -118,6 +118,8 @@ export async function initDatabase() {
       cover_url TEXT DEFAULT '',
       cover_type TEXT DEFAULT 'image',
       wall_theme_json TEXT DEFAULT '',
+      about_details_json TEXT DEFAULT '',
+      is_active INTEGER DEFAULT 1,
       is_verified INTEGER DEFAULT 0,
       is_bot INTEGER DEFAULT 0,
       created_at INTEGER NOT NULL
@@ -349,6 +351,8 @@ export async function initDatabase() {
     "ALTER TABLE gallery_items ADD COLUMN visibility TEXT DEFAULT 'public'",
     "ALTER TABLE messages ADD COLUMN edited_at INTEGER DEFAULT NULL",
     "ALTER TABLE post_comments ADD COLUMN edited_at INTEGER DEFAULT NULL",
+    "ALTER TABLE users ADD COLUMN is_active INTEGER DEFAULT 1",
+    "ALTER TABLE users ADD COLUMN about_details_json TEXT DEFAULT ''",
   ]) {
     try {
       await dbExec(stmt);

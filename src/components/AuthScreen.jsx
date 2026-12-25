@@ -1,19 +1,86 @@
 import React, { useState } from 'react';
-import { Disc3, Globe, Headphones, Lock, Mail, Mic, Phone, Sparkles, User, X } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Circle,
+  Disc3,
+  Eye,
+  EyeOff,
+  Globe,
+  Headphones,
+  HelpCircle,
+  Lock,
+  Mail,
+  Mic,
+  Phone,
+  RotateCcw,
+  Sparkles,
+  User,
+  X,
+} from 'lucide-react';
 import { api, setStoredToken } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
+import {
+  isValidEmail,
+  isValidPhone,
+  normalizeEmail,
+  normalizePhone,
+  validatePassword,
+  validateUsername,
+} from '../../shared/authRules';
+
+function RulePopover({ title, checks, visible, onClose }) {
+  if (!visible) return null;
+  return (
+    <div
+      style={{
+        marginTop: 6,
+        background: 'rgba(17, 15, 28, 0.98)',
+        border: '1px solid rgba(0, 217, 245, 0.45)',
+        borderRadius: 12,
+        padding: '10px 12px',
+        boxShadow: '0 12px 30px rgba(0,0,0,0.72)',
+        fontSize: '0.78rem',
+        zIndex: 30,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+        <span style={{ color: '#00D9F5', fontWeight: 700 }}>{title}</span>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            style={{ background: 'transparent', border: 'none', color: '#a1a1aa', cursor: 'pointer', padding: 0 }}
+          >
+            <X size={13} />
+          </button>
+        )}
+      </div>
+      <div style={{ display: 'grid', gap: 4 }}>
+        {checks.map((c) => (
+          <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 6, color: c.ok ? '#86efac' : '#d4d4d8' }}>
+            {c.ok ? <CheckCircle2 size={13} color="#22c55e" /> : <Circle size={12} color="#71717a" />}
+            <span>{c.label}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export default function AuthScreen() {
   const { login, register, oauthLogin } = useAuth();
   const { lang, setLang, t } = useLang();
   const [mode, setMode] = useState('login');
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState('');
   const [loading, setLoading] = useState(false);
 
   // Login fields
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showLoginPwd, setShowLoginPwd] = useState(false);
 
   // Register fields
   const [regForm, setRegForm] = useState({
@@ -25,6 +92,9 @@ export default function AuthScreen() {
     mc_alias: '',
     location: '',
   });
+  const [showRegPwd, setShowRegPwd] = useState(false);
+  const [userRuleTip, setUserRuleTip] = useState(false);
+  const [pwdRuleTip, setPwdRuleTip] = useState(false);
 
   // Simulated OAuth modal
   const [oauthModal, setOauthModal] = useState(null); // 'google' | 'spotify' | 'apple'
@@ -37,9 +107,14 @@ export default function AuthScreen() {
   const [recoverEmail, setRecoverEmail] = useState('');
   const [recoverCode, setRecoverCode] = useState('');
   const [recoverNewPassword, setRecoverNewPassword] = useState('');
+  const [recoverPwdTip, setRecoverPwdTip] = useState(false);
   const [recoverMsg, setRecoverMsg] = useState('');
   const [recoverErr, setRecoverErr] = useState('');
   const [recoverLoading, setRecoverLoading] = useState(false);
+
+  const usernameValidation = validateUsername(regForm.username);
+  const passwordValidation = validatePassword(regForm.password);
+  const recoverPwdValidation = validatePassword(recoverNewPassword);
 
   const handleRequestRecovery = async (e) => {
     e.preventDefault();
@@ -63,6 +138,11 @@ export default function AuthScreen() {
   const handleResetPassword = async (e) => {
     e.preventDefault();
     setRecoverErr('');
+    if (!recoverPwdValidation.valid) {
+      setRecoverPwdTip(true);
+      setRecoverErr(recoverPwdValidation.error);
+      return;
+    }
     setRecoverLoading(true);
     try {
       const data = await api('/api/auth/reset-password', {
@@ -84,14 +164,16 @@ export default function AuthScreen() {
     }
   };
 
-  const handleLogin = async (e) => {
-    e.preventDefault();
+  const handleLogin = async (e, reactivate = false) => {
+    e?.preventDefault?.();
     setError('');
+    setErrorCode('');
     setLoading(true);
     try {
-      await login(identifier, password);
+      await login(identifier, password, reactivate ? { reactivate: true } : {});
     } catch (err) {
       setError(err.message);
+      setErrorCode(err.code || '');
     } finally {
       setLoading(false);
     }
@@ -100,41 +182,66 @@ export default function AuthScreen() {
   const handleRegister = async (e) => {
     e.preventDefault();
     setError('');
+    setErrorCode('');
+
+    if (!usernameValidation.valid) {
+      setUserRuleTip(true);
+      setError(usernameValidation.error);
+      return;
+    }
+
+    const cleanEmail = normalizeEmail(regForm.email);
+    const cleanPhone = normalizePhone(regForm.phone);
+    if (!cleanEmail && !cleanPhone) {
+      setError('Ingresa un correo electrónico o un número de teléfono.');
+      return;
+    }
+    if (cleanEmail && !isValidEmail(cleanEmail)) {
+      setError('El correo electrónico no tiene un formato válido.');
+      return;
+    }
+    if (cleanPhone && !isValidPhone(cleanPhone)) {
+      setError('El teléfono debe tener entre 7 y 15 dígitos (puedes incluir + al inicio).');
+      return;
+    }
+
+    if (!passwordValidation.valid) {
+      setPwdRuleTip(true);
+      setError(passwordValidation.error);
+      return;
+    }
+
     setLoading(true);
     try {
-      await register(regForm);
+      await register({
+        ...regForm,
+        email: cleanEmail || '',
+        phone: cleanPhone || '',
+      });
     } catch (err) {
       setError(err.message);
+      setErrorCode(err.code || '');
     } finally {
       setLoading(false);
     }
   };
 
-  const quickDemoLogin = async (userId) => {
+  const submitOauth = async (e, reactivate = false) => {
+    e?.preventDefault?.();
     setError('');
-    setLoading(true);
-    try {
-      await login(userId, 'rap1234');
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const submitOauth = async (e) => {
-    e.preventDefault();
-    setError('');
+    setErrorCode('');
     setLoading(true);
     try {
       await oauthLogin({
         provider: oauthModal,
         email: oauthEmail || `${oauthModal}_mc@rapperssocials.com`,
         displayName: oauthName || `${oauthModal.toUpperCase()} MC`,
+        reactivate,
       });
       setOauthModal(null);
     } catch (err) {
       setError(err.message);
+      setErrorCode(err.code || '');
     } finally {
       setLoading(false);
     }
@@ -238,6 +345,7 @@ export default function AuthScreen() {
               onClick={() => {
                 setMode('login');
                 setError('');
+                setErrorCode('');
               }}
             >
               {t.auth.loginTab}
@@ -248,6 +356,7 @@ export default function AuthScreen() {
               onClick={() => {
                 setMode('register');
                 setError('');
+                setErrorCode('');
               }}
             >
               {t.auth.registerTab}
@@ -261,12 +370,27 @@ export default function AuthScreen() {
                 border: '1px solid rgba(239,68,68,0.45)',
                 color: '#fca5a5',
                 borderRadius: 10,
-                padding: '9px 12px',
+                padding: '10px 12px',
                 fontSize: '0.85rem',
                 marginBottom: 14,
+                display: 'grid',
+                gap: 8,
               }}
             >
-              {error}
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7 }}>
+                <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                <span>{error}</span>
+              </div>
+              {errorCode === 'ACCOUNT_DEACTIVATED' && (
+                <button
+                  type="button"
+                  className="btn btn-gold btn-sm"
+                  disabled={loading}
+                  onClick={() => (oauthModal ? submitOauth(null, true) : handleLogin(null, true))}
+                >
+                  <RotateCcw size={14} /> Reactivar mi cuenta y entrar
+                </button>
+              )}
             </div>
           )}
 
@@ -296,14 +420,30 @@ export default function AuthScreen() {
                 <div style={{ position: 'relative' }}>
                   <Lock size={16} style={{ position: 'absolute', left: 12, top: 12, color: '#71717a' }} />
                   <input
-                    type="password"
+                    type={showLoginPwd ? 'text' : 'password'}
                     className="input"
-                    style={{ paddingLeft: 36 }}
+                    style={{ paddingLeft: 36, paddingRight: 38 }}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
                     required
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginPwd((v) => !v)}
+                    style={{
+                      position: 'absolute',
+                      right: 8,
+                      top: 9,
+                      background: 'transparent',
+                      border: 'none',
+                      color: '#a1a1aa',
+                      cursor: 'pointer',
+                    }}
+                    title="Mostrar / Ocultar contraseña"
+                  >
+                    {showLoginPwd ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
                 </div>
               </div>
 
@@ -335,20 +475,57 @@ export default function AuthScreen() {
             </form>
           ) : (
             <form onSubmit={handleRegister} style={{ display: 'grid', gap: 10 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                <input
-                  className="input"
-                  placeholder={t.auth.usernameLabel}
-                  value={regForm.username}
-                  onChange={(e) => setRegForm({ ...regForm, username: e.target.value })}
-                  required
-                />
-                <input
-                  className="input"
-                  placeholder={t.auth.displayNameLabel}
-                  value={regForm.display_name}
-                  onChange={(e) => setRegForm({ ...regForm, display_name: e.target.value })}
-                  required
+              <div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      className="input"
+                      style={{
+                        paddingRight: 32,
+                        borderColor:
+                          regForm.username.length > 0
+                            ? usernameValidation.valid
+                              ? 'rgba(34,197,94,0.65)'
+                              : 'rgba(239,68,68,0.65)'
+                            : undefined,
+                      }}
+                      placeholder={t.auth.usernameLabel}
+                      value={regForm.username}
+                      onFocus={() => setUserRuleTip(true)}
+                      onChange={(e) => setRegForm({ ...regForm, username: e.target.value })}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setUserRuleTip((v) => !v)}
+                      title="Ver reglas del nombre de usuario"
+                      style={{
+                        position: 'absolute',
+                        right: 8,
+                        top: 10,
+                        background: 'transparent',
+                        border: 'none',
+                        color: '#00D9F5',
+                        cursor: 'pointer',
+                        padding: 0,
+                      }}
+                    >
+                      <HelpCircle size={15} />
+                    </button>
+                  </div>
+                  <input
+                    className="input"
+                    placeholder={t.auth.displayNameLabel}
+                    value={regForm.display_name}
+                    onChange={(e) => setRegForm({ ...regForm, display_name: e.target.value })}
+                    required
+                  />
+                </div>
+                <RulePopover
+                  title="Reglas del Nombre de Usuario"
+                  checks={usernameValidation.checks}
+                  visible={userRuleTip}
+                  onClose={() => setUserRuleTip(false)}
                 />
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
@@ -374,6 +551,9 @@ export default function AuthScreen() {
                   />
                 </div>
               </div>
+              <div style={{ fontSize: '0.73rem', color: '#9a96ae', marginTop: -4 }}>
+                Un correo y un número de teléfono solo pueden usarse en una cuenta.
+              </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                 <input
                   className="input"
@@ -388,14 +568,68 @@ export default function AuthScreen() {
                   onChange={(e) => setRegForm({ ...regForm, location: e.target.value })}
                 />
               </div>
-              <input
-                type="password"
-                className="input"
-                placeholder={t.auth.passwordLabel}
-                value={regForm.password}
-                onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
-                required
-              />
+              <div>
+                <div style={{ position: 'relative' }}>
+                  <input
+                    type={showRegPwd ? 'text' : 'password'}
+                    className="input"
+                    style={{
+                      paddingRight: 58,
+                      borderColor:
+                        regForm.password.length > 0
+                          ? passwordValidation.valid
+                            ? 'rgba(34,197,94,0.65)'
+                            : 'rgba(239,68,68,0.65)'
+                          : undefined,
+                    }}
+                    placeholder={t.auth.passwordLabel}
+                    value={regForm.password}
+                    onFocus={() => setPwdRuleTip(true)}
+                    onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPwdRuleTip((v) => !v)}
+                    title="Ver reglas de contraseña"
+                    style={{
+                      position: 'absolute',
+                      right: 32,
+                      top: 10,
+                      background: 'transparent',
+                      border: 'none',
+                      color: '#00D9F5',
+                      cursor: 'pointer',
+                      padding: 0,
+                    }}
+                  >
+                    <HelpCircle size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowRegPwd((v) => !v)}
+                    title="Mostrar / Ocultar contraseña"
+                    style={{
+                      position: 'absolute',
+                      right: 9,
+                      top: 10,
+                      background: 'transparent',
+                      border: 'none',
+                      color: '#a1a1aa',
+                      cursor: 'pointer',
+                      padding: 0,
+                    }}
+                  >
+                    {showRegPwd ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+                <RulePopover
+                  title="Reglas de Contraseña Segura"
+                  checks={passwordValidation.checks}
+                  visible={pwdRuleTip}
+                  onClose={() => setPwdRuleTip(false)}
+                />
+              </div>
               <button type="submit" className="btn btn-gold" disabled={loading}>
                 <Sparkles size={16} /> {loading ? '...' : t.auth.submitRegister}
               </button>
@@ -413,8 +647,8 @@ export default function AuthScreen() {
                 className="btn btn-sm"
                 onClick={() => {
                   setOauthModal('google');
-                  setOauthEmail('mc_google@gmail.com');
-                  setOauthName('MC Google');
+                  setOauthEmail('');
+                  setOauthName('');
                 }}
               >
                 <span style={{ color: '#f87171', fontWeight: 800 }}>G</span> Google
@@ -424,8 +658,8 @@ export default function AuthScreen() {
                 className="btn btn-sm"
                 onClick={() => {
                   setOauthModal('spotify');
-                  setOauthEmail('artist_spotify@rappers.fm');
-                  setOauthName('Spotify Beatmaker');
+                  setOauthEmail('');
+                  setOauthName('');
                 }}
               >
                 <Headphones size={14} color="#22c55e" /> Spotify
@@ -435,34 +669,12 @@ export default function AuthScreen() {
                 className="btn btn-sm"
                 onClick={() => {
                   setOauthModal('apple');
-                  setOauthEmail('mc_icloud@icloud.com');
-                  setOauthName('Apple Studio MC');
+                  setOauthEmail('');
+                  setOauthName('');
                 }}
               >
                  Apple
               </button>
-            </div>
-          </div>
-
-          {/* Demo accounts */}
-          <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-            <div style={{ fontSize: '0.76rem', color: '#a1a1aa', marginBottom: 8 }}>{t.auth.demoHint}</div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {[
-                { id: 'kriss_barras', label: '@kriss_barras 🇨🇴' },
-                { id: 'dj_boombox_ny', label: '@dj_boombox_ny 🇺🇸' },
-                { id: 'la_reina_flow', label: '@la_reina_flow 🇦🇷' },
-              ].map((demo) => (
-                <button
-                  key={demo.id}
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ fontSize: '0.74rem' }}
-                  onClick={() => quickDemoLogin(demo.id)}
-                >
-                  {demo.label}
-                </button>
-              ))}
             </div>
           </div>
         </div>
@@ -556,9 +768,16 @@ export default function AuthScreen() {
                   type="password"
                   className="input"
                   value={recoverNewPassword}
+                  onFocus={() => setRecoverPwdTip(true)}
                   onChange={(e) => setRecoverNewPassword(e.target.value)}
-                  placeholder="Nueva contraseña (mín. 4 caracteres)"
+                  placeholder="Nueva contraseña (mayús, minús, número, signo)"
                   required
+                />
+                <RulePopover
+                  title="Reglas de Contraseña Segura"
+                  checks={recoverPwdValidation.checks}
+                  visible={recoverPwdTip}
+                  onClose={() => setRecoverPwdTip(false)}
                 />
                 <button type="submit" className="btn btn-gold" disabled={recoverLoading}>
                   {recoverLoading ? 'Guardando...' : 'Cambiar contraseña y entrar'}

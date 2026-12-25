@@ -14,6 +14,8 @@ import {
   Palette,
   Play,
   Plus,
+  ShieldAlert,
+  Sparkles,
   Trash2,
   UserCheck,
   UserPlus,
@@ -25,6 +27,7 @@ import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { usePlayer } from '../context/PlayerContext';
 import { useLang } from '../context/LangContext';
+import { ABOUT_DETAIL_FIELDS, EMPTY_ABOUT_DETAILS, sanitizeAboutDetails } from '../../shared/authRules';
 import PostComposer from './PostComposer';
 import PostCard from './PostCard';
 import { EqualizerBars } from './GraffitiArt';
@@ -83,12 +86,12 @@ const ONE_CLICK_THEMES = [
 ];
 
 export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat }) {
-  const { user: me, setUser: setMe } = useAuth();
+  const { user: me, setUser: setMe, logout } = useAuth();
   const { playTrack, currentTrack, isPlaying } = usePlayer();
   const { t } = useLang();
 
   const targetId = userId || me.id;
-  const isOwner = targetId === me.id;
+  const isOwner = Number(targetId) === Number(me.id);
 
   const [profile, setProfile] = useState(null);
   const [tracks, setTracks] = useState([]);
@@ -100,10 +103,16 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
   // Modals (keeps UI clean & unstacked)
   const [showThemeModal, setShowThemeModal] = useState(false);
   const [showEditBioModal, setShowEditBioModal] = useState(false);
+  const [showAboutFormModal, setShowAboutFormModal] = useState(false);
   const [showAddTrackModal, setShowAddTrackModal] = useState(false);
   const [showAddGalleryModal, setShowAddGalleryModal] = useState(false);
 
   const [bioForm, setBioForm] = useState({ display_name: '', mc_alias: '', bio: '', location: '' });
+  const [aboutForm, setAboutForm] = useState(EMPTY_ABOUT_DETAILS);
+  const [accountActionMode, setAccountActionMode] = useState(''); // '' | 'deactivate' | 'delete'
+  const [accountActionSecret, setAccountActionSecret] = useState('');
+  const [accountActionError, setAccountActionError] = useState('');
+  const [accountActionBusy, setAccountActionBusy] = useState(false);
   const [customColor, setCustomColor] = useState('#FFD100');
   const [trackTitle, setTrackTitle] = useState('');
   const [trackBpm, setTrackBpm] = useState('90');
@@ -136,6 +145,7 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
         bio: profData.user.bio || '',
         location: profData.user.location || '',
       });
+      setAboutForm(sanitizeAboutDetails(profData.user.about_details));
     } catch {
       // ignore
     }
@@ -205,6 +215,36 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
     setProfile((prev) => ({ ...prev, ...data.user }));
     setMe(data.user);
     setShowEditBioModal(false);
+  };
+
+  const saveAboutDetails = async (e) => {
+    e.preventDefault();
+    const cleaned = sanitizeAboutDetails(aboutForm);
+    const data = await api('/api/users/me', {
+      method: 'PUT',
+      body: JSON.stringify({ about_details: cleaned }),
+    });
+    setProfile((prev) => ({ ...prev, ...data.user }));
+    setMe(data.user);
+    setShowAboutFormModal(false);
+  };
+
+  const executeAccountAction = async () => {
+    setAccountActionError('');
+    setAccountActionBusy(true);
+    try {
+      const endpoint = accountActionMode === 'delete' ? '/api/users/me/delete-account' : '/api/users/me/deactivate';
+      const body = me.has_password
+        ? { password: accountActionSecret }
+        : { confirmText: accountActionSecret };
+      await api(endpoint, { method: 'POST', body: JSON.stringify(body) });
+      setShowEditBioModal(false);
+      await logout();
+    } catch (err) {
+      setAccountActionError(err.message);
+    } finally {
+      setAccountActionBusy(false);
+    }
   };
 
   const toggleFollow = async () => {
@@ -544,6 +584,85 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
         </div>
       </div>
 
+      {/* Personal Presentation Card (optional fields, visible to public only if owner allows) */}
+      {(() => {
+        const details = sanitizeAboutDetails(profile.about_details);
+        const filledFields = ABOUT_DETAIL_FIELDS.filter((f) => Boolean(details[f.key]));
+        const visibleToViewer = isOwner || (details.is_public && filledFields.length > 0);
+        if (!visibleToViewer) return null;
+
+        return (
+          <div
+            className="card"
+            style={{
+              marginTop: 14,
+              background: theme.cardBg,
+              borderLeft: `3px solid ${theme.accent}`,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <Sparkles size={15} color={theme.textAccent} />
+                <span className="font-label" style={{ fontSize: '0.76rem', color: theme.textAccent }}>
+                  FICHA PERSONAL / CONOCE AL ARTISTA
+                </span>
+                {isOwner && (
+                  <span className={`badge ${details.is_public ? 'badge-gold' : 'badge-pink'}`} style={{ fontSize: '0.68rem' }}>
+                    {details.is_public ? <Eye size={10} /> : <Lock size={10} />}
+                    {details.is_public ? 'Visible al público' : 'Solo visible para ti'}
+                  </span>
+                )}
+              </div>
+              {isOwner && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-cyan"
+                  onClick={() => {
+                    setAboutForm(details);
+                    setShowAboutFormModal(true);
+                  }}
+                >
+                  <Edit3 size={13} /> {filledFields.length ? 'Editar Ficha' : 'Llenar Ficha'}
+                </button>
+              )}
+            </div>
+
+            {filledFields.length === 0 ? (
+              <div style={{ fontSize: '0.84rem', color: '#a1a1aa' }}>
+                Completa tus datos opcionales (gustos, hobbies, género musical, ocupación, etc.) y elige si quieres mostrarlos al público para darte a conocer.
+              </div>
+            ) : (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 210px), 1fr))',
+                  gap: 10,
+                }}
+              >
+                {filledFields.map((field) => (
+                  <div
+                    key={field.key}
+                    style={{
+                      padding: '8px 11px',
+                      borderRadius: 10,
+                      background: 'rgba(9,9,13,0.48)',
+                      border: '1px solid rgba(255,255,255,0.08)',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.69rem', color: theme.textAccent, fontWeight: 700, textTransform: 'uppercase' }}>
+                      {field.label}
+                    </div>
+                    <div style={{ fontSize: '0.86rem', color: '#f4f4f5', marginTop: 2, wordBreak: 'break-word' }}>
+                      {details[field.key]}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Profile Section Tabs */}
       <div className="profile-tabs-row">
         {[
@@ -838,15 +957,32 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
         </div>
       )}
 
-      {/* Modal: Edit Profile Bio */}
+      {/* Modal: Edit Profile Bio & Account Status */}
       {isOwner && showEditBioModal && (
-        <div className="modal-backdrop" onClick={() => setShowEditBioModal(false)}>
-          <form onSubmit={saveBio} className="modal-box" onClick={(e) => e.stopPropagation()} style={{ display: 'grid', gap: 12 }}>
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            setShowEditBioModal(false);
+            setAccountActionMode('');
+            setAccountActionSecret('');
+            setAccountActionError('');
+          }}
+        >
+          <form onSubmit={saveBio} className="modal-box" onClick={(e) => e.stopPropagation()} style={{ display: 'grid', gap: 12, maxHeight: '90dvh', overflowY: 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 className="font-display" style={{ margin: 0, fontSize: '1.6rem', color: '#ffd100' }}>
                 EDITAR PERFIL MC
               </h3>
-              <button type="button" className="btn btn-sm" onClick={() => setShowEditBioModal(false)}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setShowEditBioModal(false);
+                  setAccountActionMode('');
+                  setAccountActionSecret('');
+                  setAccountActionError('');
+                }}
+              >
                 <X size={15} />
               </button>
             </div>
@@ -877,6 +1013,168 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
             />
             <button type="submit" className="btn btn-gold">
               Guardar Cambios
+            </button>
+
+            <div style={{ marginTop: 8, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.1)', display: 'grid', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#fca5a5', fontSize: '0.82rem', fontWeight: 700 }}>
+                <ShieldAlert size={15} color="#f87171" /> ADMINISTRAR CUENTA
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ borderColor: 'rgba(255,196,0,0.45)', color: '#FFC400' }}
+                  onClick={() => {
+                    setAccountActionMode(accountActionMode === 'deactivate' ? '' : 'deactivate');
+                    setAccountActionSecret('');
+                    setAccountActionError('');
+                  }}
+                >
+                  <EyeOff size={13} /> Desactivar cuenta
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ borderColor: 'rgba(239,68,68,0.55)', color: '#f87171' }}
+                  onClick={() => {
+                    setAccountActionMode(accountActionMode === 'delete' ? '' : 'delete');
+                    setAccountActionSecret('');
+                    setAccountActionError('');
+                  }}
+                >
+                  <Trash2 size={13} /> Eliminar cuenta
+                </button>
+              </div>
+
+              {accountActionMode && (
+                <div
+                  style={{
+                    background: accountActionMode === 'delete' ? 'rgba(239,68,68,0.12)' : 'rgba(255,196,0,0.1)',
+                    border: `1px solid ${accountActionMode === 'delete' ? 'rgba(239,68,68,0.45)' : 'rgba(255,196,0,0.4)'}`,
+                    borderRadius: 12,
+                    padding: 12,
+                    display: 'grid',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ fontSize: '0.8rem', color: '#e4e4e7' }}>
+                    {accountActionMode === 'delete'
+                      ? 'Esta acción es PERMANENTE: borrará tu perfil, muro, mensajes, reels y archivos.'
+                      : 'Tu perfil quedará oculto para todos hasta que vuelvas a iniciar sesión y lo reactives.'}
+                  </div>
+                  {accountActionError && (
+                    <div style={{ fontSize: '0.8rem', color: '#fca5a5' }}>{accountActionError}</div>
+                  )}
+                  <input
+                    type={me.has_password ? 'password' : 'text'}
+                    className="input"
+                    value={accountActionSecret}
+                    onChange={(e) => setAccountActionSecret(e.target.value)}
+                    placeholder={
+                      me.has_password
+                        ? 'Ingresa tu contraseña para confirmar'
+                        : `Escribe ${accountActionMode === 'delete' ? 'ELIMINAR' : 'DESACTIVAR'} para confirmar`
+                    }
+                  />
+                  <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setAccountActionMode('');
+                        setAccountActionSecret('');
+                        setAccountActionError('');
+                      }}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={accountActionBusy || !accountActionSecret.trim()}
+                      style={{
+                        background: accountActionMode === 'delete' ? '#dc2626' : '#d97706',
+                        color: '#ffffff',
+                        border: 'none',
+                      }}
+                      onClick={executeAccountAction}
+                    >
+                      {accountActionBusy
+                        ? 'Procesando...'
+                        : accountActionMode === 'delete'
+                          ? 'Confirmar Eliminación'
+                          : 'Confirmar Desactivación'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Personal Info Form (Optional fields, opt-in public visibility) */}
+      {isOwner && showAboutFormModal && (
+        <div className="modal-backdrop" onClick={() => setShowAboutFormModal(false)}>
+          <form
+            onSubmit={saveAboutDetails}
+            className="modal-box"
+            onClick={(e) => e.stopPropagation()}
+            style={{ display: 'grid', gap: 11, maxHeight: '90dvh', overflowY: 'auto' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 className="font-display" style={{ margin: 0, fontSize: '1.4rem', color: '#00D9F5' }}>
+                FICHA PERSONAL DEL MURO
+              </h3>
+              <button type="button" className="btn btn-sm" onClick={() => setShowAboutFormModal(false)}>
+                <X size={15} />
+              </button>
+            </div>
+            <p style={{ margin: 0, fontSize: '0.8rem', color: '#a1a1aa' }}>
+              Todos los campos son opcionales. Lo que llenes aparecerá ordenado en tu muro.
+            </p>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: aboutForm.is_public ? 'rgba(34,197,94,0.12)' : 'rgba(255,255,255,0.04)',
+                border: `1px solid ${aboutForm.is_public ? 'rgba(34,197,94,0.45)' : 'rgba(255,255,255,0.12)'}`,
+                cursor: 'pointer',
+                fontSize: '0.86rem',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(aboutForm.is_public)}
+                onChange={(e) => setAboutForm({ ...aboutForm, is_public: e.target.checked })}
+              />
+              <span>
+                <strong>Permitir que el público vea mi ficha en el muro</strong>
+                <div style={{ fontSize: '0.74rem', color: '#a1a1aa' }}>
+                  Si está desmarcada, solo tú podrás ver estos datos.
+                </div>
+              </span>
+            </label>
+
+            {ABOUT_DETAIL_FIELDS.map((field) => (
+              <div key={field.key} style={{ display: 'grid', gap: 4 }}>
+                <label style={{ fontSize: '0.76rem', color: '#FFC400', fontWeight: 600 }}>{field.label}</label>
+                <input
+                  className="input"
+                  value={aboutForm[field.key] || ''}
+                  onChange={(e) => setAboutForm({ ...aboutForm, [field.key]: e.target.value })}
+                  placeholder={field.placeholder}
+                  maxLength={160}
+                />
+              </div>
+            ))}
+
+            <button type="submit" className="btn btn-gold" style={{ marginTop: 4 }}>
+              Guardar Ficha Personal
             </button>
           </form>
         </div>

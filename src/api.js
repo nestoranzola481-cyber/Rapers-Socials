@@ -49,7 +49,11 @@ export async function api(path, options = {}) {
 
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
-    throw new Error(data.error || `Error HTTP ${resp.status}`);
+    const err = new Error(data.error || `Error HTTP ${resp.status}`);
+    err.code = data.code || '';
+    err.field = data.field || '';
+    err.status = resp.status;
+    throw err;
   }
   return data;
 }

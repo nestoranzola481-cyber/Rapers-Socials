@@ -8,6 +8,18 @@ import {
   sanitizeUser,
   verifyPassword,
 } from '../auth.js';
+import {
+  isValidEmail,
+  isValidPhone,
+  normalizeEmail,
+  normalizePhone,
+  normalizeUsernameInput,
+  validatePassword,
+  validateUsername,
+} from '../../shared/authRules.js';
+
+const NORMALIZED_PHONE_SQL =
+  "replace(replace(replace(replace(replace(COALESCE(phone,''),' ',''),'-',''),'(',''),')',''),'.','')";
 
 const router = Router();
 
@@ -27,30 +39,57 @@ router.post('/register', async (req, res) => {
   try {
     const { username, email, phone, password, display_name, mc_alias, location } = req.body || {};
 
-    const cleanUsername = (username || '').trim().replace(/^@/, '').toLowerCase();
-    if (!cleanUsername || !/^[a-z0-9_.-]{3,30}$/.test(cleanUsername)) {
-      return res.status(400).json({ error: 'Username inválido (3-30 caracteres: letras, números, _, ., -)' });
+    const usernameCheck = validateUsername(username);
+    if (!usernameCheck.valid) {
+      return res.status(400).json({ error: usernameCheck.error, field: 'username' });
     }
-    if (!password || password.length < 4) {
-      return res.status(400).json({ error: 'La contraseña debe tener al menos 4 caracteres' });
+    const cleanUsername = usernameCheck.cleanUsername;
+
+    const passwordCheck = validatePassword(password);
+    if (!passwordCheck.valid) {
+      return res.status(400).json({ error: passwordCheck.error, field: 'password' });
     }
 
-    const cleanEmail = email?.trim() ? email.trim().toLowerCase() : null;
-    const cleanPhone = phone?.trim() ? phone.trim() : null;
+    const cleanEmail = normalizeEmail(email);
+    const cleanPhone = normalizePhone(phone);
 
+    if (cleanEmail && !isValidEmail(cleanEmail)) {
+      return res.status(400).json({ error: 'El correo electrónico no tiene un formato válido', field: 'email' });
+    }
+    if (cleanPhone && !isValidPhone(cleanPhone)) {
+      return res.status(400).json({ error: 'El teléfono debe tener entre 7 y 15 dígitos (puedes incluir + al inicio)', field: 'phone' });
+    }
     if (!cleanEmail && !cleanPhone) {
       return res.status(400).json({ error: 'Ingresa un correo electrónico o número de teléfono' });
     }
 
-    const existing = await dbGet(
-      'SELECT id FROM users WHERE username = ? OR (email IS NOT NULL AND email = ?) OR (phone IS NOT NULL AND phone = ?)',
-      cleanUsername,
-      cleanEmail,
-      cleanPhone
-    );
+    const existingUser = await dbGet('SELECT id FROM users WHERE lower(username) = ?', cleanUsername);
+    if (existingUser) {
+      return res.status(409).json({ error: 'Este @usuario ya está registrado. Elige otro.', field: 'username' });
+    }
 
-    if (existing) {
-      return res.status(409).json({ error: 'Usuario, correo o teléfono ya registrado' });
+    if (cleanEmail) {
+      const existingEmail = await dbGet('SELECT id FROM users WHERE email IS NOT NULL AND lower(email) = ?', cleanEmail);
+      if (existingEmail) {
+        return res.status(409).json({
+          error: 'Este correo electrónico ya está asociado a otra cuenta. Solo se permite una cuenta por correo.',
+          field: 'email',
+        });
+      }
+    }
+
+    if (cleanPhone) {
+      const existingPhone = await dbGet(
+        `SELECT id FROM users WHERE phone IS NOT NULL AND (phone = ? OR ${NORMALIZED_PHONE_SQL} = ?)`,
+        cleanPhone,
+        cleanPhone
+      );
+      if (existingPhone) {
+        return res.status(409).json({
+          error: 'Este número de teléfono ya está asociado a otra cuenta. Solo se permite una cuenta por número.',
+          field: 'phone',
+        });
+      }
     }
 
     const now = Date.now();
@@ -90,8 +129,9 @@ router.post('/register', async (req, res) => {
 
 router.post('/login', async (req, res) => {
   try {
-    const { identifier, password } = req.body || {};
-    const idClean = (identifier || '').trim().replace(/^@/, '');
+    const { identifier, password, reactivate } = req.body || {};
+    const idClean = normalizeUsernameInput(identifier);
+    const idPhone = normalizePhone(idClean) || idClean;
     if (!idClean || !password) {
       return res.status(400).json({ error: 'Ingresa usuario/correo/teléfono y contraseña' });
     }
@@ -102,15 +142,46 @@ router.post('/login', async (req, res) => {
       WHERE lower(username) = lower(?)
          OR lower(email) = lower(?)
          OR phone = ?
+         OR (phone IS NOT NULL AND ${NORMALIZED_PHONE_SQL} = ?)
       LIMIT 1
     `,
       idClean,
       idClean,
-      idClean
+      idClean,
+      idPhone
     );
 
-    if (!user || !verifyPassword(password, user.password_hash)) {
-      return res.status(401).json({ error: 'Credenciales incorrectas' });
+    if (!user) {
+      return res.status(404).json({
+        code: 'USER_NOT_FOUND',
+        error: 'El usuario, correo o teléfono ingresado no existe. Verifica que esté bien escrito o corrígelo.',
+      });
+    }
+
+    if (!user.password_hash) {
+      return res.status(401).json({
+        code: 'OAUTH_ONLY',
+        error: 'Esta cuenta se inició con Google, Spotify o Apple. Usa ese botón o recupera tu clave para asignarle una contraseña.',
+      });
+    }
+
+    if (!verifyPassword(password, user.password_hash)) {
+      return res.status(401).json({
+        code: 'WRONG_PASSWORD',
+        error: 'Contraseña incorrecta. Verifica mayúsculas, minúsculas y signos.',
+      });
+    }
+
+    if (Number(user.is_active ?? 1) === 0) {
+      if (reactivate === true) {
+        await dbRun('UPDATE users SET is_active = 1 WHERE id = ?', user.id);
+        user.is_active = 1;
+      } else {
+        return res.status(403).json({
+          code: 'ACCOUNT_DEACTIVATED',
+          error: 'Tu cuenta está desactivada temporalmente. ¿Quieres reactivarla ahora?',
+        });
+      }
     }
 
     await joinGlobalCypher(user.id);
@@ -173,6 +244,16 @@ router.post('/oauth', async (req, res) => {
         Date.now()
       );
       user = await dbGet('SELECT * FROM users WHERE id = ?', resInsert.lastInsertRowid);
+    } else if (Number(user.is_active ?? 1) === 0) {
+      if (req.body?.reactivate === true) {
+        await dbRun('UPDATE users SET is_active = 1 WHERE id = ?', user.id);
+        user.is_active = 1;
+      } else {
+        return res.status(403).json({
+          code: 'ACCOUNT_DEACTIVATED',
+          error: 'Tu cuenta está desactivada temporalmente. Puedes reactivarla ahora.',
+        });
+      }
     }
 
     await joinGlobalCypher(user.id);
@@ -333,8 +414,13 @@ router.post('/reset-password', async (req, res) => {
     const code = (req.body?.code || '').trim();
     const newPassword = String(req.body?.newPassword || '');
 
-    if (!email || !code || newPassword.length < 4) {
-      return res.status(400).json({ error: 'Ingresa tu correo, código de 6 dígitos y una nueva clave (mín. 4 caracteres)' });
+    const pwdCheck = validatePassword(newPassword);
+    if (!email || !code || !pwdCheck.valid) {
+      return res.status(400).json({
+        error: !email || !code
+          ? 'Ingresa tu correo y el código de 6 dígitos.'
+          : pwdCheck.error,
+      });
     }
 
     const row = await dbGet(

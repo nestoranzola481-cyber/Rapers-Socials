@@ -119,7 +119,7 @@ router.get('/', requireAuth, async (req, res) => {
       JOIN users u ON u.id = p.user_id
       LEFT JOIN groups g ON g.id = p.group_id
       LEFT JOIN pages pg ON pg.id = p.page_id
-      WHERE (${where}) AND ${visibilityWhere('p')}
+      WHERE (${where}) AND COALESCE(u.is_active, 1) = 1 AND ${visibilityWhere('p')}
       ORDER BY p.created_at DESC
       LIMIT ?
     `,
@@ -381,7 +381,7 @@ router.get('/stories-reels', requireAuth, async (req, res) => {
       SELECT sr.*, u.username, u.display_name, u.avatar_url, u.is_verified
       FROM stories_reels sr
       JOIN users u ON u.id = sr.user_id
-      WHERE ${visibilityWhere('sr')}
+      WHERE COALESCE(u.is_active, 1) = 1 AND ${visibilityWhere('sr')}
       ORDER BY sr.created_at DESC
       LIMIT 60
     `,

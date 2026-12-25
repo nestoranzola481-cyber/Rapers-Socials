@@ -29,10 +29,10 @@ export function AuthProvider({ children }) {
     refreshMe();
   }, []);
 
-  const login = async (identifier, password) => {
+  const login = async (identifier, password, options = {}) => {
     const data = await api('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ identifier, password }),
+      body: JSON.stringify({ identifier, password, ...options }),
     });
     setStoredToken(data.token);
     setUser(data.user);

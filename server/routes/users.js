@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import { dbAll, dbGet, dbRun } from '../db.js';
-import { requireAuth, sanitizeUser } from '../auth.js';
+import { requireAuth, sanitizeUser, verifyPassword } from '../auth.js';
 import { inferMediaType, mediaUpload, storeUploadedFile } from '../upload.js';
 import { enrichStoriesReels } from './posts.js';
+import { sanitizeAboutDetails } from '../../shared/authRules.js';
 
 const router = Router();
 const VALID_VISIBILITIES = ['public', 'friends', 'private', 'hidden'];
@@ -21,13 +22,13 @@ function visibilityFilter(alias) {
 router.get('/', requireAuth, async (req, res) => {
   try {
     const q = (req.query.q || '').trim().toLowerCase();
-    const rows = await dbAll('SELECT * FROM users ORDER BY is_bot ASC, id ASC');
+    const rows = await dbAll('SELECT * FROM users WHERE COALESCE(is_active, 1) = 1 ORDER BY is_bot ASC, id ASC');
     const followingRows = await dbAll('SELECT following_id FROM follows WHERE follower_id = ?', req.user.id);
     const followingSet = new Set(followingRows.map((r) => r.following_id));
 
     const users = rows
       .map((r) => ({
-        ...sanitizeUser(r),
+        ...sanitizeUser(r, { includePrivateDetails: Number(r.id) === Number(req.user.id) }),
         is_following: followingSet.has(r.id),
       }))
       .filter((u) => {
@@ -83,7 +84,9 @@ router.get('/:id', requireAuth, async (req, res) => {
   try {
     const targetId = Number(req.params.id);
     const row = await dbGet('SELECT * FROM users WHERE id = ?', targetId);
-    if (!row) return res.status(404).json({ error: 'Usuario no encontrado' });
+    if (!row || (Number(row.is_active ?? 1) === 0 && Number(row.id) !== Number(req.user.id))) {
+      return res.status(404).json({ error: 'Usuario no encontrado o cuenta desactivada' });
+    }
 
     const followersCount = Number((await dbGet('SELECT COUNT(*) as c FROM follows WHERE following_id = ?', targetId))?.c || 0);
     const followingCount = Number((await dbGet('SELECT COUNT(*) as c FROM follows WHERE follower_id = ?', targetId))?.c || 0);
@@ -110,7 +113,7 @@ router.get('/:id', requireAuth, async (req, res) => {
 
     res.json({
       user: {
-        ...sanitizeUser(row),
+        ...sanitizeUser(row, { includePrivateDetails: Number(row.id) === Number(req.user.id) }),
         followers_count: followersCount,
         following_count: followingCount,
         is_following: isFollowing,
@@ -136,10 +139,14 @@ router.put('/me', requireAuth, async (req, res) => {
       cover_url,
       cover_type,
       wall_theme,
+      about_details,
     } = req.body || {};
 
     const current = await dbGet('SELECT * FROM users WHERE id = ?', req.user.id);
     const nextThemeJson = wall_theme ? JSON.stringify(wall_theme) : current.wall_theme_json;
+    const nextAboutJson = about_details !== undefined
+      ? JSON.stringify(sanitizeAboutDetails(about_details))
+      : current.about_details_json;
 
     await dbRun(
       `
@@ -151,7 +158,8 @@ router.put('/me', requireAuth, async (req, res) => {
         avatar_url = ?,
         cover_url = ?,
         cover_type = ?,
-        wall_theme_json = ?
+        wall_theme_json = ?,
+        about_details_json = ?
       WHERE id = ?
     `,
       display_name ?? current.display_name,
@@ -162,6 +170,7 @@ router.put('/me', requireAuth, async (req, res) => {
       cover_url ?? current.cover_url,
       cover_type ?? current.cover_type,
       nextThemeJson,
+      nextAboutJson,
       req.user.id
     );
 
@@ -170,6 +179,51 @@ router.put('/me', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('PUT /users/me error:', err);
     res.status(500).json({ error: 'Error al actualizar perfil' });
+  }
+});
+
+async function verifyAccountAction(userId, body, requiredKeyword) {
+  const userRow = await dbGet('SELECT * FROM users WHERE id = ?', userId);
+  if (!userRow) return { error: 'Usuario no encontrado', status: 404 };
+  if (userRow.password_hash) {
+    const pwd = String(body?.password || '');
+    if (!pwd || !verifyPassword(pwd, userRow.password_hash)) {
+      return { error: 'Contraseña incorrecta para confirmar esta acción', status: 401 };
+    }
+  } else {
+    const confirmText = String(body?.confirmText || '').trim().toUpperCase();
+    if (confirmText !== requiredKeyword) {
+      return { error: `Escribe "${requiredKeyword}" para confirmar esta acción`, status: 400 };
+    }
+  }
+  return { userRow };
+}
+
+router.post('/me/deactivate', requireAuth, async (req, res) => {
+  try {
+    const check = await verifyAccountAction(req.user.id, req.body, 'DESACTIVAR');
+    if (check.error) return res.status(check.status).json({ error: check.error });
+
+    await dbRun('UPDATE users SET is_active = 0 WHERE id = ?', req.user.id);
+    await dbRun('DELETE FROM sessions WHERE user_id = ?', req.user.id);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('POST /users/me/deactivate error:', err);
+    res.status(500).json({ error: 'Error al desactivar cuenta' });
+  }
+});
+
+router.post('/me/delete-account', requireAuth, async (req, res) => {
+  try {
+    const check = await verifyAccountAction(req.user.id, req.body, 'ELIMINAR');
+    if (check.error) return res.status(check.status).json({ error: check.error });
+
+    await dbRun('UPDATE news_articles SET post_id = NULL WHERE post_id IN (SELECT id FROM posts WHERE user_id = ?)', req.user.id);
+    await dbRun('DELETE FROM users WHERE id = ?', req.user.id);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('POST /users/me/delete-account error:', err);
+    res.status(500).json({ error: 'Error al eliminar cuenta' });
   }
 });
 
