@@ -191,14 +191,22 @@ router.post('/forgot-password', async (req, res) => {
       return res.status(400).json({ error: 'Ingresa un correo electrónico válido' });
     }
 
+    const brevoKey = (process.env.BREVO_API_KEY || '').trim();
     const resendKey = (process.env.RESEND_API_KEY || '').trim();
-    const emailFrom = (process.env.EMAIL_FROM || 'Rappers Socials <onboarding@resend.dev>').trim();
+    const emailFrom = (process.env.EMAIL_FROM || '').trim();
 
-    if (!resendKey) {
+    if (!brevoKey && !resendKey) {
       return res.status(503).json({
         emailConfigured: false,
         error:
-          'El envío de correos aún no está configurado en el servidor (falta RESEND_API_KEY gratuita en Blitz.cloud). Mientras tanto puedes iniciar sesión usando tu correo electrónico directamente en el campo de usuario.',
+          'Falta configurar el envío de correos en Blitz.cloud (BREVO_API_KEY gratis sin dominio + EMAIL_FROM con tu Gmail). Mientras tanto puedes iniciar sesión usando tu correo electrónico.',
+      });
+    }
+
+    if (brevoKey && !emailFrom) {
+      return res.status(503).json({
+        emailConfigured: false,
+        error: 'Falta configurar EMAIL_FROM en Blitz.cloud con tu correo remitente verificado en Brevo.',
       });
     }
 
@@ -237,24 +245,52 @@ router.post('/forgot-password', async (req, res) => {
       </div>
     `;
 
-    const resp = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: emailFrom,
-        to: [user.email],
-        subject: 'Recupera tu usuario y contraseña — Rappers Socials',
-        html,
-      }),
-      signal: AbortSignal.timeout(10000),
-    });
+    if (brevoKey) {
+      const fromMatch = emailFrom.match(/^(.*)<([^>]+)>$/);
+      const sender = fromMatch
+        ? { name: fromMatch[1].trim() || 'Rappers Socials', email: fromMatch[2].trim() }
+        : { name: 'Rappers Socials', email: emailFrom };
 
-    if (!resp.ok) {
-      const errData = await resp.json().catch(() => ({}));
-      throw new Error(errData?.message || `Error del servicio de correo (HTTP ${resp.status})`);
+      const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': brevoKey,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          sender,
+          to: [{ email: user.email, name: user.display_name }],
+          subject: 'Recupera tu usuario y contraseña — Rappers Socials',
+          htmlContent: html,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData?.message || `Error Brevo (HTTP ${resp.status})`);
+      }
+    } else {
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: emailFrom || 'Rappers Socials <onboarding@resend.dev>',
+          to: [user.email],
+          subject: 'Recupera tu usuario y contraseña — Rappers Socials',
+          html,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData?.message || `Error Resend (HTTP ${resp.status})`);
+      }
     }
 
     res.json({
