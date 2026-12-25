@@ -1,0 +1,11 @@
+Rappers Socials is an open-source social network built for global Hip-Hop culture: MCs, beatmakers, graffiti artists, freestylers, and fans.
+
+Features:
+- 1-Click Customizable Walls with urban themes, PNG/GIF/Video covers, privacy-controlled gallery, personal playlist, and an optional Artist Bio Card.
+- Cypher Social Live: real-time WebRTC live rooms, interview mic/camera request & grant controls, live chat, and direct live recording to publish straight to Reels or the Global Feed.
+- Stories & Reels: upload videos or photos from camera or gallery, comment, edit, hide, or control visibility (Public, Friends Only, Private, Hidden).
+- Built-in Boombox Player: play local beats or search music on YouTube & Spotify with continuous background playback.
+- Real-Time Cypher Chat: private, global, and group rooms with microphone voice notes, camera photos/videos, custom fonts, and message edit/delete.
+- Pages, Groups & Hip-Hop News: connect globally and read auto-curated Latin, US, and worldwide Hip-Hop news.
+
+100% open source under the MIT License, free of ad trackers and Google Play Services.

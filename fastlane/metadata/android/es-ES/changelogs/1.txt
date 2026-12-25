@@ -1,0 +1,6 @@
+Lanzamiento inicial v1.0.0:
+- Muros 1-Clic con portada PNG/GIF/Video, galería y Ficha Personal opt-in.
+- Cypher Social en vivo (WebRTC) con entrevistas por micrófono y grabación en directo.
+- Historias, Reels y chats (privado, global y grupal) con notas de voz, cámara y edición/eliminación.
+- Boombox con buscador integrado y reproducción en segundo plano.
+- Reglas de usuario/contraseña, recuperación por correo y gestión de cuenta.

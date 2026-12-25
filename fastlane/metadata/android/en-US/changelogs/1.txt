@@ -1,0 +1,6 @@
+Initial release v1.0.0:
+- 1-Click customizable walls with PNG/GIF/Video covers, gallery, and opt-in Artist Card.
+- Cypher Social live streaming (WebRTC) with interview mic controls and live recording.
+- Stories, Reels, and private/global/group chats with voice notes, camera, edit & delete.
+- Boombox player with integrated search and background playback.
+- Username/password rules, email account recovery, and account deactivation/deletion.
