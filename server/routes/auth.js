@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import { dbGet, dbRun } from '../db.js';
 import {
@@ -180,6 +181,128 @@ router.post('/oauth', async (req, res) => {
   } catch (err) {
     console.error('POST /auth/oauth error:', err);
     res.status(500).json({ error: 'Error al autenticar con proveedor' });
+  }
+});
+
+router.post('/forgot-password', async (req, res) => {
+  try {
+    const email = (req.body?.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ error: 'Ingresa un correo electrónico válido' });
+    }
+
+    const resendKey = (process.env.RESEND_API_KEY || '').trim();
+    const emailFrom = (process.env.EMAIL_FROM || 'Rappers Socials <onboarding@resend.dev>').trim();
+
+    if (!resendKey) {
+      return res.status(503).json({
+        emailConfigured: false,
+        error:
+          'El envío de correos aún no está configurado en el servidor (falta RESEND_API_KEY gratuita en Blitz.cloud). Mientras tanto puedes iniciar sesión usando tu correo electrónico directamente en el campo de usuario.',
+      });
+    }
+
+    const user = await dbGet('SELECT id, username, display_name, email FROM users WHERE lower(email) = ? LIMIT 1', email);
+    if (!user) {
+      // Do not enumerate whether the email exists
+      return res.json({
+        ok: true,
+        emailConfigured: true,
+        message: 'Si ese correo está registrado, enviamos tu @usuario y un código de 6 dígitos (válido por 15 min).',
+      });
+    }
+
+    const code = String(crypto.randomInt(100000, 999999));
+    const now = Date.now();
+    const expiresAt = now + 15 * 60 * 1000;
+
+    await dbRun('DELETE FROM password_resets WHERE user_id = ? AND used = 0', user.id);
+    await dbRun(
+      'INSERT INTO password_resets (user_id, email, code, expires_at, used, created_at) VALUES (?, ?, ?, ?, 0, ?)',
+      user.id,
+      email,
+      code,
+      expiresAt,
+      now
+    );
+
+    const html = `
+      <div style="font-family:sans-serif;background:#0b0a12;color:#f5f5f5;padding:24px;border-radius:12px;">
+        <h2 style="color:#FFC400;margin:0 0 12px;">Rappers Socials — Recuperación de cuenta</h2>
+        <p>Hola <strong>${user.display_name}</strong>,</p>
+        <p>Tu nombre de usuario es: <strong style="color:#00D9F5;">@${user.username}</strong></p>
+        <p>Tu código de recuperación (válido por 15 minutos) es:</p>
+        <div style="font-size:28px;font-weight:800;letter-spacing:6px;color:#FFC400;background:#1a1728;padding:12px 18px;border-radius:10px;display:inline-block;">${code}</div>
+        <p style="color:#9a96ae;font-size:12px;margin-top:18px;">Si no solicitaste esto, ignora este correo.</p>
+      </div>
+    `;
+
+    const resp = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: emailFrom,
+        to: [user.email],
+        subject: 'Recupera tu usuario y contraseña — Rappers Socials',
+        html,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (!resp.ok) {
+      const errData = await resp.json().catch(() => ({}));
+      throw new Error(errData?.message || `Error del servicio de correo (HTTP ${resp.status})`);
+    }
+
+    res.json({
+      ok: true,
+      emailConfigured: true,
+      message: 'Si ese correo está registrado, enviamos tu @usuario y un código de 6 dígitos (válido por 15 min).',
+    });
+  } catch (err) {
+    console.error('POST /auth/forgot-password error:', err);
+    res.status(500).json({ error: err.message || 'No se pudo enviar el correo de recuperación' });
+  }
+});
+
+router.post('/reset-password', async (req, res) => {
+  try {
+    const email = (req.body?.email || '').trim().toLowerCase();
+    const code = (req.body?.code || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+
+    if (!email || !code || newPassword.length < 4) {
+      return res.status(400).json({ error: 'Ingresa tu correo, código de 6 dígitos y una nueva clave (mín. 4 caracteres)' });
+    }
+
+    const row = await dbGet(
+      `
+      SELECT * FROM password_resets
+      WHERE lower(email) = ? AND code = ? AND used = 0 AND expires_at > ?
+      ORDER BY created_at DESC LIMIT 1
+    `,
+      email,
+      code,
+      Date.now()
+    );
+
+    if (!row) {
+      return res.status(400).json({ error: 'Código inválido o expirado. Solicita uno nuevo.' });
+    }
+
+    await dbRun('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(newPassword), row.user_id);
+    await dbRun('UPDATE password_resets SET used = 1 WHERE id = ?', row.id);
+    await dbRun('DELETE FROM sessions WHERE user_id = ?', row.user_id);
+
+    const user = await dbGet('SELECT * FROM users WHERE id = ?', row.user_id);
+    const token = await createSession(row.user_id);
+    res.json({ ok: true, token, user: sanitizeUser(user) });
+  } catch (err) {
+    console.error('POST /auth/reset-password error:', err);
+    res.status(500).json({ error: 'Error al restablecer la contraseña' });
   }
 });
 

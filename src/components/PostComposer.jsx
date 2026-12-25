@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { FileAudio, Image, Link2, Mic, Plus, Send, Video, X } from 'lucide-react';
+import { Camera, FileAudio, Globe, Image, Link2, Lock, Mic, Plus, Send, Video, X } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
@@ -14,9 +14,12 @@ export default function PostComposer({ wallUserId = null, groupId = null, pageId
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkTitle, setLinkTitle] = useState('');
+  const [visibility, setVisibility] = useState('public');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const fileRef = useRef(null);
+  const cameraPhotoRef = useRef(null);
+  const cameraVideoRef = useRef(null);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -29,6 +32,7 @@ export default function PostComposer({ wallUserId = null, groupId = null, pageId
       if (wallUserId) fd.append('wall_user_id', String(wallUserId));
       if (groupId) fd.append('group_id', String(groupId));
       if (pageId) fd.append('page_id', String(pageId));
+      fd.append('visibility', visibility);
       if (linkUrl.trim()) {
         fd.append('link_url', linkUrl.trim());
         if (linkTitle.trim()) fd.append('link_title', linkTitle.trim());
@@ -40,6 +44,7 @@ export default function PostComposer({ wallUserId = null, groupId = null, pageId
       setFile(null);
       setLinkUrl('');
       setLinkTitle('');
+      setVisibility('public');
       setShowLinkInput(false);
       setOpenModal(false);
       onCreated?.(data.post);
@@ -139,6 +144,23 @@ export default function PostComposer({ wallUserId = null, groupId = null, pageId
 
             {error && <div style={{ color: '#FF78BE', fontSize: '0.85rem' }}>{error}</div>}
 
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.78rem', color: '#A9A6BA', display: 'flex', alignItems: 'center', gap: 4 }}>
+                {visibility === 'public' ? <Globe size={13} color="#00D9F5" /> : <Lock size={13} color="#FFC400" />}
+                Visibilidad:
+              </span>
+              <select
+                className="select"
+                style={{ width: 'auto', padding: '5px 10px', fontSize: '0.8rem' }}
+                value={visibility}
+                onChange={(e) => setVisibility(e.target.value)}
+              >
+                <option value="public">Pública (Todos)</option>
+                <option value="private">Privada (Solo yo)</option>
+                <option value="hidden">Oculta</option>
+              </select>
+            </div>
+
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <input
@@ -148,9 +170,31 @@ export default function PostComposer({ wallUserId = null, groupId = null, pageId
                   hidden
                   onChange={(e) => setFile(e.target.files?.[0] || null)}
                 />
+                <input
+                  ref={cameraPhotoRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  hidden
+                  onChange={(e) => setFile(e.target.files?.[0] || null)}
+                />
+                <input
+                  ref={cameraVideoRef}
+                  type="file"
+                  accept="video/*"
+                  capture="environment"
+                  hidden
+                  onChange={(e) => setFile(e.target.files?.[0] || null)}
+                />
                 <button type="button" className="btn btn-sm" onClick={() => fileRef.current?.click()}>
-                  <Image size={14} color="#00D9F5" /> <Video size={14} color="#F32991" /> <FileAudio size={14} color="#FFC400" />
+                  <Image size={14} color="#00D9F5" /> <FileAudio size={14} color="#FFC400" />
                   {t.feed.addMedia}
+                </button>
+                <button type="button" className="btn btn-sm" onClick={() => cameraPhotoRef.current?.click()} title="Tomar foto">
+                  <Camera size={14} color="#22c55e" /> Foto
+                </button>
+                <button type="button" className="btn btn-sm" onClick={() => cameraVideoRef.current?.click()} title="Grabar video">
+                  <Video size={14} color="#F32991" /> Video
                 </button>
                 <button
                   type="button"

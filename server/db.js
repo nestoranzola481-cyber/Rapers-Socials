@@ -158,6 +158,7 @@ export async function initDatabase() {
       media_type TEXT NOT NULL DEFAULT 'image',
       caption TEXT DEFAULT '',
       audio_title TEXT DEFAULT '',
+      visibility TEXT DEFAULT 'public',
       likes_count INTEGER DEFAULT 0,
       views_count INTEGER DEFAULT 0,
       created_at INTEGER NOT NULL
@@ -204,6 +205,7 @@ export async function initDatabase() {
       is_news INTEGER DEFAULT 0,
       news_region TEXT DEFAULT '',
       news_source TEXT DEFAULT '',
+      visibility TEXT DEFAULT 'public',
       likes_count INTEGER DEFAULT 0,
       reposts_count INTEGER DEFAULT 0,
       created_at INTEGER NOT NULL
@@ -316,7 +318,29 @@ export async function initDatabase() {
       translated_text TEXT NOT NULL,
       created_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS password_resets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      email TEXT NOT NULL,
+      code TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      used INTEGER DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
   `);
+
+  // Safe schema migrations for existing Turso / SQLite databases
+  for (const stmt of [
+    "ALTER TABLE posts ADD COLUMN visibility TEXT DEFAULT 'public'",
+    "ALTER TABLE stories_reels ADD COLUMN visibility TEXT DEFAULT 'public'",
+  ]) {
+    try {
+      await dbExec(stmt);
+    } catch {
+      // column already exists
+    }
+  }
 
   await seedInitialData();
 }

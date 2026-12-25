@@ -84,6 +84,7 @@ export default function GlobalFeed({ onOpenProfile, onOpenDirectChat }) {
             post={post}
             onOpenProfile={onOpenProfile}
             onOpenDirectChat={onOpenDirectChat}
+            onUpdated={(up) => setPosts(posts.map((p) => (p.id === up.id ? up : p)))}
             onDeleted={(id) => setPosts(posts.filter((p) => p.id !== id))}
           />
         ))

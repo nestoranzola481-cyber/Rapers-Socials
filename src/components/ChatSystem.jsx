@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Camera,
   Download,
   ExternalLink,
   FileAudio,
   Globe,
   Image as ImageIcon,
   Lock,
+  Maximize2,
   MessageSquarePlus,
   Mic,
   Plus,
@@ -59,6 +61,8 @@ export default function ChatSystem({ initialConversationId = null, initialChatTa
   const [extFontFamily, setExtFontFamily] = useState('');
 
   const [recording, setRecording] = useState(false);
+  const [mediaNotice, setMediaNotice] = useState('');
+  const [viewerMedia, setViewerMedia] = useState(null); // { url, type, sender, created_at }
   const mediaRecorderRef = useRef(null);
   const chunksRef = useRef([]);
 
@@ -67,6 +71,8 @@ export default function ChatSystem({ initialConversationId = null, initialChatTa
   const [selectedMembers, setSelectedMembers] = useState([]);
 
   const mediaInputRef = useRef(null);
+  const cameraPhotoRef = useRef(null);
+  const cameraVideoRef = useRef(null);
   const fontFileInputRef = useRef(null);
   const messagesEndRef = useRef(null);
 
@@ -180,30 +186,66 @@ export default function ChatSystem({ initialConversationId = null, initialChatTa
     setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 40);
   };
 
+  const downloadMedia = async (url, fallbackName = 'rappers-socials-media') => {
+    try {
+      const fullUrl = resolveApiUrl(url);
+      const resp = await fetch(fullUrl);
+      if (!resp.ok) throw new Error('fetch failed');
+      const blob = await resp.blob();
+      const extFromType = (blob.type.split('/')[1] || '').split(';')[0].replace('mpeg', 'mp3').replace('quicktime', 'mov');
+      const hasExt = /\.[a-z0-9]{2,5}$/i.test(fallbackName);
+      const fileName = hasExt ? fallbackName : `${fallbackName}${extFromType ? `.${extFromType}` : ''}`;
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+    } catch {
+      window.open(resolveApiUrl(url), '_blank', 'noopener,noreferrer');
+    }
+  };
+
   const toggleVoiceRecording = async () => {
+    setMediaNotice('');
     if (recording) {
       mediaRecorderRef.current?.stop();
       setRecording(false);
       return;
     }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setMediaNotice('Tu navegador/WebView actual no habilita grabación directa. Instala la nueva APK con permisos de micrófono o adjunta un audio.');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream);
+      const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+      const chosenType = candidates.find((t) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(t));
+      const mr = chosenType ? new MediaRecorder(stream, { mimeType: chosenType }) : new MediaRecorder(stream);
       chunksRef.current = [];
       mr.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       mr.onstop = () => {
         stream.getTracks().forEach((tr) => tr.stop());
-        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
-        const voiceFile = new File([blob], `voice-note-${Date.now()}.webm`, { type: 'audio/webm' });
+        const mime = mr.mimeType || chosenType || 'audio/webm';
+        const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
+        const blob = new Blob(chunksRef.current, { type: mime });
+        const voiceFile = new File([blob], `nota-voz-${Date.now()}.${ext}`, { type: mime });
         setFile(voiceFile);
       };
       mr.start();
       mediaRecorderRef.current = mr;
       setRecording(true);
-    } catch {
-      alert('No se pudo acceder al micrófono. Puedes adjuntar un archivo de audio.');
+    } catch (err) {
+      const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
+      setMediaNotice(
+        denied
+          ? 'Permiso de micrófono denegado. Actívalo en los ajustes de Android / navegador para grabar audios.'
+          : 'No se pudo acceder al micrófono. Verifica los permisos del dispositivo o usa adjuntar audio.'
+      );
     }
   };
 
@@ -517,13 +559,70 @@ export default function ChatSystem({ initialConversationId = null, initialChatTa
                       </div>
                     )}
                     {m.media_url && m.media_type === 'image' && (
-                      <img src={m.media_url} alt="Chat media" style={{ maxWidth: 260, borderRadius: 10, marginTop: 6, display: 'block' }} />
+                      <div style={{ marginTop: 6, position: 'relative' }}>
+                        <img
+                          src={resolveApiUrl(m.media_url)}
+                          alt="Chat media"
+                          onClick={() => setViewerMedia({ url: m.media_url, type: 'image', sender: m.display_name, created_at: m.created_at })}
+                          style={{ maxWidth: 260, borderRadius: 10, display: 'block', cursor: 'zoom-in' }}
+                        />
+                        <div style={{ display: 'flex', gap: 6, marginTop: 5 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: '4px 8px', fontSize: '0.72rem' }}
+                            onClick={() => setViewerMedia({ url: m.media_url, type: 'image', sender: m.display_name, created_at: m.created_at })}
+                          >
+                            <Maximize2 size={12} /> Ver
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-cyan"
+                            style={{ padding: '4px 8px', fontSize: '0.72rem' }}
+                            onClick={() => downloadMedia(m.media_url, `chat-img-${m.id}`)}
+                          >
+                            <Download size={12} /> Descargar
+                          </button>
+                        </div>
+                      </div>
                     )}
                     {m.media_url && m.media_type === 'video' && (
-                      <video src={m.media_url} controls style={{ maxWidth: 270, borderRadius: 10, marginTop: 6, display: 'block' }} />
+                      <div style={{ marginTop: 6 }}>
+                        <video src={resolveApiUrl(m.media_url)} controls style={{ maxWidth: 270, borderRadius: 10, display: 'block' }} />
+                        <div style={{ display: 'flex', gap: 6, marginTop: 5 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: '4px 8px', fontSize: '0.72rem' }}
+                            onClick={() => setViewerMedia({ url: m.media_url, type: 'video', sender: m.display_name, created_at: m.created_at })}
+                          >
+                            <Maximize2 size={12} /> Pantalla completa
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-cyan"
+                            style={{ padding: '4px 8px', fontSize: '0.72rem' }}
+                            onClick={() => downloadMedia(m.media_url, `chat-video-${m.id}`)}
+                          >
+                            <Download size={12} /> Descargar
+                          </button>
+                        </div>
+                      </div>
                     )}
                     {m.media_url && m.media_type === 'audio' && (
-                      <audio src={m.media_url} controls style={{ marginTop: 6, height: 36, maxWidth: 240 }} />
+                      <div style={{ marginTop: 6, display: 'grid', gap: 5 }}>
+                        <audio src={resolveApiUrl(m.media_url)} controls style={{ height: 36, maxWidth: 240 }} />
+                        <div>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-cyan"
+                            style={{ padding: '4px 8px', fontSize: '0.72rem' }}
+                            onClick={() => downloadMedia(m.media_url, `chat-audio-${m.id}`)}
+                          >
+                            <Download size={12} /> Descargar audio
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -531,6 +630,27 @@ export default function ChatSystem({ initialConversationId = null, initialChatTa
             })}
             <div ref={messagesEndRef} />
           </div>
+
+          {mediaNotice && (
+            <div
+              style={{
+                padding: '7px 12px',
+                background: 'rgba(239, 68, 68, 0.16)',
+                borderTop: '1px solid rgba(239, 68, 68, 0.35)',
+                color: '#fecaca',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: '0.78rem',
+              }}
+            >
+              <span>{mediaNotice}</span>
+              <button type="button" className="btn btn-sm" onClick={() => setMediaNotice('')}>
+                <X size={12} />
+              </button>
+            </div>
+          )}
 
           {file && (
             <div
@@ -563,10 +683,20 @@ export default function ChatSystem({ initialConversationId = null, initialChatTa
             }}
           >
             <input ref={mediaInputRef} type="file" accept="audio/*,image/*,video/*" hidden onChange={(e) => setFile(e.target.files?.[0] || null)} />
+            <input ref={cameraPhotoRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => setFile(e.target.files?.[0] || null)} />
+            <input ref={cameraVideoRef} type="file" accept="video/*" capture="environment" hidden onChange={(e) => setFile(e.target.files?.[0] || null)} />
+
             <button type="button" className="btn btn-sm" onClick={() => mediaInputRef.current?.click()} title={t.chat.attachMedia} style={{ padding: '7px 9px' }}>
               <ImageIcon size={15} color="#00D9F5" />
-              <Video size={15} color="#F32991" />
               <FileAudio size={15} color="#FFC400" />
+            </button>
+
+            <button type="button" className="btn btn-sm" onClick={() => cameraPhotoRef.current?.click()} title="Tomar foto con cámara" style={{ padding: '7px 9px' }}>
+              <Camera size={15} color="#22c55e" />
+            </button>
+
+            <button type="button" className="btn btn-sm" onClick={() => cameraVideoRef.current?.click()} title="Grabar video con cámara" style={{ padding: '7px 9px' }}>
+              <Video size={15} color="#F32991" />
             </button>
 
             <button
@@ -667,6 +797,78 @@ export default function ChatSystem({ initialConversationId = null, initialChatTa
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen Media Lightbox Modal */}
+      {viewerMedia && (
+        <div
+          className="modal-backdrop"
+          style={{ background: 'rgba(5,5,9,0.92)', zIndex: 180 }}
+          onClick={() => setViewerMedia(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 920,
+              maxHeight: '92vh',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              background: '#12101a',
+              border: '1px solid rgba(255,196,0,0.4)',
+              borderRadius: 16,
+              padding: 12,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div>
+                <strong style={{ color: '#FFC400', fontSize: '0.95rem' }}>{viewerMedia.sender}</strong>
+                <div style={{ fontSize: '0.74rem', color: '#A9A6BA' }}>
+                  {new Date(viewerMedia.created_at).toLocaleString()}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-cyan btn-sm"
+                  onClick={() => downloadMedia(viewerMedia.url, `rappers-socials-${viewerMedia.type}`)}
+                >
+                  <Download size={14} /> Descargar
+                </button>
+                <a
+                  href={resolveApiUrl(viewerMedia.url)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-sm"
+                  title="Abrir original"
+                >
+                  <ExternalLink size={14} />
+                </a>
+                <button type="button" className="btn btn-sm" onClick={() => setViewerMedia(null)}>
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+
+            <div style={{ overflow: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#050509', borderRadius: 12 }}>
+              {viewerMedia.type === 'video' ? (
+                <video
+                  src={resolveApiUrl(viewerMedia.url)}
+                  controls
+                  autoPlay
+                  style={{ maxWidth: '100%', maxHeight: '76vh', display: 'block', borderRadius: 10 }}
+                />
+              ) : (
+                <img
+                  src={resolveApiUrl(viewerMedia.url)}
+                  alt="Vista completa"
+                  style={{ maxWidth: '100%', maxHeight: '76vh', objectFit: 'contain', display: 'block', borderRadius: 10 }}
+                />
+              )}
+            </div>
           </div>
         </div>
       )}

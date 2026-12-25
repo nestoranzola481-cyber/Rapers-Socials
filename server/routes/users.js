@@ -78,7 +78,11 @@ router.get('/:id', requireAuth, async (req, res) => {
 
     const tracks = await dbAll('SELECT * FROM user_tracks WHERE user_id = ? ORDER BY id DESC', targetId);
     const gallery = await dbAll('SELECT * FROM gallery_items WHERE user_id = ? ORDER BY created_at DESC', targetId);
-    const storiesReels = await dbAll('SELECT * FROM stories_reels WHERE user_id = ? ORDER BY created_at DESC', targetId);
+    const storiesReels = await dbAll(
+      `SELECT * FROM stories_reels WHERE user_id = ? AND (COALESCE(visibility, 'public') = 'public' OR user_id = ?) ORDER BY created_at DESC`,
+      targetId,
+      req.user.id
+    );
 
     res.json({
       user: {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Disc3, Globe, Headphones, Lock, Mail, Mic, Phone, Sparkles, User } from 'lucide-react';
+import { Disc3, Globe, Headphones, Lock, Mail, Mic, Phone, Sparkles, User, X } from 'lucide-react';
+import { api, setStoredToken } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
 
@@ -29,6 +30,59 @@ export default function AuthScreen() {
   const [oauthModal, setOauthModal] = useState(null); // 'google' | 'spotify' | 'apple'
   const [oauthEmail, setOauthEmail] = useState('');
   const [oauthName, setOauthName] = useState('');
+
+  // Account recovery modal
+  const [showRecover, setShowRecover] = useState(false);
+  const [recoverStep, setRecoverStep] = useState('request'); // 'request' | 'reset'
+  const [recoverEmail, setRecoverEmail] = useState('');
+  const [recoverCode, setRecoverCode] = useState('');
+  const [recoverNewPassword, setRecoverNewPassword] = useState('');
+  const [recoverMsg, setRecoverMsg] = useState('');
+  const [recoverErr, setRecoverErr] = useState('');
+  const [recoverLoading, setRecoverLoading] = useState(false);
+
+  const handleRequestRecovery = async (e) => {
+    e.preventDefault();
+    setRecoverErr('');
+    setRecoverMsg('');
+    setRecoverLoading(true);
+    try {
+      const data = await api('/api/auth/forgot-password', {
+        method: 'POST',
+        body: JSON.stringify({ email: recoverEmail }),
+      });
+      setRecoverMsg(data.message || 'Revisa tu correo electrónico.');
+      setRecoverStep('reset');
+    } catch (err) {
+      setRecoverErr(err.message);
+    } finally {
+      setRecoverLoading(false);
+    }
+  };
+
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    setRecoverErr('');
+    setRecoverLoading(true);
+    try {
+      const data = await api('/api/auth/reset-password', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: recoverEmail,
+          code: recoverCode,
+          newPassword: recoverNewPassword,
+        }),
+      });
+      if (data.token) {
+        setStoredToken(data.token);
+        window.location.reload();
+      }
+    } catch (err) {
+      setRecoverErr(err.message);
+    } finally {
+      setRecoverLoading(false);
+    }
+  };
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -256,6 +310,28 @@ export default function AuthScreen() {
               <button type="submit" className="btn btn-gold" disabled={loading} style={{ marginTop: 4 }}>
                 <Mic size={16} /> {loading ? '...' : t.auth.submitLogin}
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRecover(true);
+                  setRecoverStep('request');
+                  setRecoverErr('');
+                  setRecoverMsg('');
+                }}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#00D9F5',
+                  fontSize: '0.8rem',
+                  cursor: 'pointer',
+                  padding: '4px 0',
+                  textDecoration: 'underline',
+                  justifySelf: 'center',
+                }}
+              >
+                ¿Olvidaste tu usuario o contraseña?
+              </button>
             </form>
           ) : (
             <form onSubmit={handleRegister} style={{ display: 'grid', gap: 10 }}>
@@ -391,6 +467,107 @@ export default function AuthScreen() {
           </div>
         </div>
       </div>
+
+      {/* Account Recovery Modal */}
+      {showRecover && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.78)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+            zIndex: 110,
+          }}
+          onClick={() => setShowRecover(false)}
+        >
+          <div className="card" style={{ maxWidth: 420, width: '100%' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <h3 className="font-display" style={{ fontSize: '1.35rem', margin: 0, color: '#FFC400' }}>
+                RECUPERAR CUENTA
+              </h3>
+              <button type="button" className="btn btn-sm" onClick={() => setShowRecover(false)}>
+                <X size={15} />
+              </button>
+            </div>
+            <p style={{ fontSize: '0.82rem', color: '#a1a1aa', margin: '0 0 12px 0' }}>
+              {recoverStep === 'request'
+                ? 'Ingresa el correo de tu cuenta. Te enviaremos tu @usuario y un código de 6 dígitos para crear una nueva contraseña.'
+                : 'Ingresa el código que llegó a tu correo y elige tu nueva contraseña.'}
+            </p>
+
+            {recoverErr && (
+              <div
+                style={{
+                  background: 'rgba(239,68,68,0.16)',
+                  border: '1px solid rgba(239,68,68,0.45)',
+                  color: '#fca5a5',
+                  borderRadius: 10,
+                  padding: '8px 10px',
+                  fontSize: '0.82rem',
+                  marginBottom: 10,
+                }}
+              >
+                {recoverErr}
+              </div>
+            )}
+            {recoverMsg && (
+              <div
+                style={{
+                  background: 'rgba(34,197,94,0.14)',
+                  border: '1px solid rgba(34,197,94,0.4)',
+                  color: '#bbf7d0',
+                  borderRadius: 10,
+                  padding: '8px 10px',
+                  fontSize: '0.82rem',
+                  marginBottom: 10,
+                }}
+              >
+                {recoverMsg}
+              </div>
+            )}
+
+            {recoverStep === 'request' ? (
+              <form onSubmit={handleRequestRecovery} style={{ display: 'grid', gap: 10 }}>
+                <input
+                  type="email"
+                  className="input"
+                  value={recoverEmail}
+                  onChange={(e) => setRecoverEmail(e.target.value)}
+                  placeholder="tucorreo@ejemplo.com"
+                  required
+                />
+                <button type="submit" className="btn btn-gold" disabled={recoverLoading}>
+                  {recoverLoading ? 'Enviando...' : 'Enviar código y usuario'}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleResetPassword} style={{ display: 'grid', gap: 10 }}>
+                <input
+                  className="input"
+                  value={recoverCode}
+                  onChange={(e) => setRecoverCode(e.target.value)}
+                  placeholder="Código de 6 dígitos"
+                  required
+                />
+                <input
+                  type="password"
+                  className="input"
+                  value={recoverNewPassword}
+                  onChange={(e) => setRecoverNewPassword(e.target.value)}
+                  placeholder="Nueva contraseña (mín. 4 caracteres)"
+                  required
+                />
+                <button type="submit" className="btn btn-gold" disabled={recoverLoading}>
+                  {recoverLoading ? 'Guardando...' : 'Cambiar contraseña y entrar'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Simulated Interactive OAuth Modal */}
       {oauthModal && (

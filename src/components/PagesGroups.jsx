@@ -107,6 +107,7 @@ export default function PagesGroups({ onOpenProfile, onOpenDirectChat }) {
             post={p}
             onOpenProfile={onOpenProfile}
             onOpenDirectChat={onOpenDirectChat}
+            onUpdated={(up) => setFeedPosts(feedPosts.map((x) => (x.id === up.id ? up : x)))}
             onDeleted={(id) => setFeedPosts(feedPosts.filter((x) => x.id !== id))}
           />
         ))}

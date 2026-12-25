@@ -2,9 +2,13 @@ import React, { useState } from 'react';
 import {
   BadgeCheck,
   Crown,
+  Edit3,
   ExternalLink,
+  Eye,
+  EyeOff,
   Flame,
   Languages,
+  Lock,
   MessageCircle,
   MessageSquare,
   Mic,
@@ -13,6 +17,7 @@ import {
   Repeat2,
   Send,
   Trash2,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
@@ -27,10 +32,18 @@ function formatTime(ts) {
   return new Date(ts).toLocaleDateString();
 }
 
-export default function PostCard({ post, onOpenProfile, onOpenDirectChat, onDeleted }) {
+export default function PostCard({ post, onOpenProfile, onOpenDirectChat, onDeleted, onUpdated }) {
   const { user } = useAuth();
   const { playTrack } = usePlayer();
   const { t, lang } = useLang();
+
+  const [postContent, setPostContent] = useState(post.content || '');
+  const [visibility, setVisibility] = useState(post.visibility || 'public');
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [editText, setEditText] = useState(post.content || '');
+  const [editVisibility, setEditVisibility] = useState(post.visibility || 'public');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const [likesCount, setLikesCount] = useState(post.likes_count || 0);
   const [viewerReaction, setViewerReaction] = useState(post.viewer_reaction);
@@ -90,6 +103,40 @@ export default function PostCard({ post, onOpenProfile, onOpenDirectChat, onDele
     }
   };
 
+  const handleSaveEdit = async (e) => {
+    e.preventDefault();
+    setSavingEdit(true);
+    try {
+      const data = await api(`/api/posts/${post.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ content: editText, visibility: editVisibility }),
+      });
+      setPostContent(data.post.content || '');
+      setVisibility(data.post.visibility || 'public');
+      setShowEditModal(false);
+      onUpdated?.(data.post);
+    } catch {
+      // ignore
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const toggleHide = async () => {
+    const nextVis = visibility === 'public' ? 'hidden' : 'public';
+    try {
+      const data = await api(`/api/posts/${post.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ content: postContent, visibility: nextVis }),
+      });
+      setVisibility(data.post.visibility || nextVis);
+      setEditVisibility(data.post.visibility || nextVis);
+      onUpdated?.(data.post);
+    } catch {
+      // ignore
+    }
+  };
+
   const handleTranslate = async () => {
     if (translatedText) {
       setShowOriginal(!showOriginal);
@@ -116,7 +163,7 @@ export default function PostCard({ post, onOpenProfile, onOpenDirectChat, onDele
     }
   };
 
-  const displayedContent = translatedText && !showOriginal ? translatedText : post.content;
+  const displayedContent = translatedText && !showOriginal ? translatedText : postContent;
 
   const isNews = post.is_news === 1;
   const hasGroupOrPage = Boolean(post.group_name || post.page_name);
@@ -158,6 +205,16 @@ export default function PostCard({ post, onOpenProfile, onOpenDirectChat, onDele
               )}
               {post.group_name && <span className="badge badge-purple">{post.group_name}</span>}
               {post.page_name && <span className="badge badge-gold">{post.page_name}</span>}
+              {visibility === 'private' && (
+                <span className="badge badge-gold">
+                  <Lock size={10} /> Privada
+                </span>
+              )}
+              {visibility === 'hidden' && (
+                <span className="badge badge-pink">
+                  <EyeOff size={10} /> Oculta
+                </span>
+              )}
             </div>
             <div style={{ fontSize: '0.73rem', color: '#9A96AE', marginTop: 2 }}>
               {post.mc_alias ? `${post.mc_alias} • ` : ''}
@@ -179,9 +236,42 @@ export default function PostCard({ post, onOpenProfile, onOpenDirectChat, onDele
             </button>
           )}
           {post.user_id === user.id && (
-            <button type="button" className="btn btn-sm" onClick={handleDelete} title="Eliminar">
-              <Trash2 size={14} color="#F32991" />
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setEditText(postContent);
+                  setEditVisibility(visibility);
+                  setShowEditModal(true);
+                }}
+                title="Editar publicación"
+              >
+                <Edit3 size={14} color="#00D9F5" />
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={toggleHide}
+                title={visibility === 'public' ? 'Ocultar publicación' : 'Hacer pública'}
+              >
+                {visibility === 'public' ? <EyeOff size={14} color="#FFC400" /> : <Eye size={14} color="#22c55e" />}
+              </button>
+              {confirmDelete ? (
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button type="button" className="btn btn-sm btn-red" onClick={handleDelete}>
+                    Borrar
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(false)}>
+                    No
+                  </button>
+                </div>
+              ) : (
+                <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(true)} title="Eliminar">
+                  <Trash2 size={14} color="#F32991" />
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -344,6 +434,53 @@ export default function PostCard({ post, onOpenProfile, onOpenDirectChat, onDele
             <button type="submit" className="btn btn-gold btn-sm">
               <Send size={14} />
             </button>
+          </form>
+        </div>
+      )}
+      {/* Edit Post Modal */}
+      {showEditModal && (
+        <div className="modal-backdrop" onClick={() => setShowEditModal(false)}>
+          <form
+            className="modal-box"
+            onSubmit={handleSaveEdit}
+            onClick={(e) => e.stopPropagation()}
+            style={{ display: 'grid', gap: 12 }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 className="font-display" style={{ margin: 0, color: '#00D9F5', fontSize: '1.3rem' }}>
+                EDITAR PUBLICACIÓN
+              </h3>
+              <button type="button" className="btn btn-sm" onClick={() => setShowEditModal(false)}>
+                <X size={15} />
+              </button>
+            </div>
+            <textarea
+              className="textarea"
+              rows={4}
+              value={editText}
+              onChange={(e) => setEditText(e.target.value)}
+              placeholder="Edita el texto de tu publicación..."
+            />
+            <div style={{ display: 'grid', gap: 5 }}>
+              <label style={{ fontSize: '0.8rem', color: '#A9A6BA' }}>Estado / Visibilidad</label>
+              <select
+                className="select"
+                value={editVisibility}
+                onChange={(e) => setEditVisibility(e.target.value)}
+              >
+                <option value="public">Pública (Todos pueden verla)</option>
+                <option value="private">Privada (Solo yo)</option>
+                <option value="hidden">Oculta</option>
+              </select>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn btn-sm" onClick={() => setShowEditModal(false)}>
+                Cancelar
+              </button>
+              <button type="submit" className="btn btn-gold btn-sm" disabled={savingEdit}>
+                {savingEdit ? 'Guardando...' : 'Guardar cambios'}
+              </button>
+            </div>
           </form>
         </div>
       )}

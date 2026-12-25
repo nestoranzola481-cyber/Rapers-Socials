@@ -46,6 +46,100 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Configure Android Microphone, Camera & Media permissions
+        run: |
+          python3 - << 'PY'
+          import pathlib, re
+
+          manifest_path = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          xml = manifest_path.read_text(encoding="utf-8")
+
+          perms = """
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+              <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+              <uses-feature android:name="android.hardware.camera" android:required="false" />
+              <uses-feature android:name="android.hardware.microphone" android:required="false" />
+              <queries>
+                  <intent>
+                      <action android:name="android.media.action.IMAGE_CAPTURE" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.media.action.VIDEO_CAPTURE" />
+                  </intent>
+              </queries>
+          """
+          if "android.permission.RECORD_AUDIO" not in xml:
+              xml = xml.replace("<application", perms + "\n    <application", 1)
+              manifest_path.write_text(xml, encoding="utf-8")
+
+          main_files = list(pathlib.Path("android/app/src/main/java").rglob("MainActivity.java"))
+          if main_files:
+              main_path = main_files[0]
+              src = main_path.read_text(encoding="utf-8")
+              pkg_match = re.search(r"package\s+([^;]+);", src)
+              pkg = pkg_match.group(1) if pkg_match else "com.rapperssocials.app"
+              new_src = f"""package {pkg};
+
+          import android.Manifest;
+          import android.content.pm.PackageManager;
+          import android.os.Build;
+          import android.os.Bundle;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
+          import com.getcapacitor.BridgeActivity;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class MainActivity extends BridgeActivity {{
+              private static final int REQ_MEDIA_PERMS = 1001;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {{
+                  super.onCreate(savedInstanceState);
+                  requestRuntimeMediaPermissions();
+              }}
+
+              private void requestRuntimeMediaPermissions() {{
+                  List<String> needed = new ArrayList<>();
+                  String[] base = new String[] {{
+                      Manifest.permission.RECORD_AUDIO,
+                      Manifest.permission.CAMERA
+                  }};
+                  for (String p : base) {{
+                      if (ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) {{
+                          needed.add(p);
+                      }}
+                  }}
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
+                      String[] media = new String[] {{
+                          Manifest.permission.READ_MEDIA_IMAGES,
+                          Manifest.permission.READ_MEDIA_VIDEO,
+                          Manifest.permission.READ_MEDIA_AUDIO
+                      }};
+                      for (String p : media) {{
+                          if (ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) {{
+                              needed.add(p);
+                          }}
+                      }}
+                  }}
+                  if (!needed.isEmpty()) {{
+                      ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), REQ_MEDIA_PERMS);
+                  }}
+              }}
+          }}
+          """
+              main_path.write_text(new_src, encoding="utf-8")
+              print("Patched:", main_path)
+          else:
+              raise SystemExit("MainActivity.java not found")
+          PY
+
       - name: Build Debug APK (always works for testing)
         working-directory: android
         run: ./gradlew assembleDebug

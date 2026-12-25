@@ -76,11 +76,12 @@ router.get('/', requireAuth, async (req, res) => {
       JOIN users u ON u.id = p.user_id
       LEFT JOIN groups g ON g.id = p.group_id
       LEFT JOIN pages pg ON pg.id = p.page_id
-      WHERE ${where}
+      WHERE (${where}) AND (COALESCE(p.visibility, 'public') = 'public' OR p.user_id = ?)
       ORDER BY p.created_at DESC
       LIMIT ?
     `,
       ...params,
+      req.user.id,
       maxRows
     );
 
@@ -102,7 +103,10 @@ router.post('/', requireAuth, mediaUpload.single('file'), async (req, res) => {
       wall_user_id = null,
       group_id = null,
       page_id = null,
+      visibility = 'public',
     } = req.body || {};
+
+    const cleanVisibility = ['public', 'private', 'hidden'].includes(visibility) ? visibility : 'public';
 
     const finalMediaUrl = req.file ? await storeUploadedFile(req.file, 'media') : media_url.trim();
     const finalMediaType = req.file
@@ -130,8 +134,8 @@ router.post('/', requireAuth, mediaUpload.single('file'), async (req, res) => {
       `
       INSERT INTO posts (
         user_id, wall_user_id, group_id, page_id, content,
-        media_url, media_type, link_url, link_title, link_domain, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        media_url, media_type, link_url, link_title, link_domain, visibility, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
       req.user.id,
       wall_user_id ? Number(wall_user_id) : null,
@@ -143,6 +147,7 @@ router.post('/', requireAuth, mediaUpload.single('file'), async (req, res) => {
       cleanLink,
       (link_title || cleanLink).trim(),
       linkDomain,
+      cleanVisibility,
       now
     );
 
@@ -292,6 +297,46 @@ router.post('/:id/comments', requireAuth, async (req, res) => {
   }
 });
 
+router.put('/:id', requireAuth, async (req, res) => {
+  try {
+    const postId = Number(req.params.id);
+    const existing = await dbGet('SELECT * FROM posts WHERE id = ? AND user_id = ?', postId, req.user.id);
+    if (!existing) return res.status(404).json({ error: 'Publicación no encontrada o no te pertenece' });
+
+    const nextContent = req.body?.content !== undefined ? String(req.body.content).trim() : existing.content;
+    const rawVis = req.body?.visibility;
+    const nextVisibility = ['public', 'private', 'hidden'].includes(rawVis)
+      ? rawVis
+      : existing.visibility || 'public';
+
+    await dbRun(
+      'UPDATE posts SET content = ?, visibility = ? WHERE id = ? AND user_id = ?',
+      nextContent,
+      nextVisibility,
+      postId,
+      req.user.id
+    );
+
+    const updated = await dbGet(
+      `
+      SELECT p.*, u.username, u.display_name, u.mc_alias, u.avatar_url, u.is_verified, u.is_bot,
+        g.name as group_name, pg.name as page_name
+      FROM posts p
+      JOIN users u ON u.id = p.user_id
+      LEFT JOIN groups g ON g.id = p.group_id
+      LEFT JOIN pages pg ON pg.id = p.page_id
+      WHERE p.id = ?
+    `,
+      postId
+    );
+    const enriched = await enrichPosts([updated], req.user.id);
+    res.json({ post: enriched[0] });
+  } catch (err) {
+    console.error('PUT /posts/:id error:', err);
+    res.status(500).json({ error: 'Error al editar publicación' });
+  }
+});
+
 router.delete('/:id', requireAuth, async (req, res) => {
   try {
     await dbRun('DELETE FROM posts WHERE id = ? AND user_id = ?', Number(req.params.id), req.user.id);
@@ -303,15 +348,19 @@ router.delete('/:id', requireAuth, async (req, res) => {
 });
 
 // Stories & Reels
-router.get('/stories-reels', requireAuth, async (_req, res) => {
+router.get('/stories-reels', requireAuth, async (req, res) => {
   try {
-    const items = await dbAll(`
+    const items = await dbAll(
+      `
       SELECT sr.*, u.username, u.display_name, u.avatar_url, u.is_verified
       FROM stories_reels sr
       JOIN users u ON u.id = sr.user_id
+      WHERE (COALESCE(sr.visibility, 'public') = 'public' OR sr.user_id = ?)
       ORDER BY sr.created_at DESC
       LIMIT 60
-    `);
+    `,
+      req.user.id
+    );
     res.json({ items });
   } catch (err) {
     console.error('GET /posts/stories-reels error:', err);
@@ -321,17 +370,25 @@ router.get('/stories-reels', requireAuth, async (_req, res) => {
 
 router.post('/stories-reels', requireAuth, mediaUpload.single('file'), async (req, res) => {
   try {
-    const { kind = 'reel', caption = '', audio_title = '', media_url = '', media_type = 'image' } = req.body || {};
+    const {
+      kind = 'reel',
+      caption = '',
+      audio_title = '',
+      media_url = '',
+      media_type = 'image',
+      visibility = 'public',
+    } = req.body || {};
     const finalUrl = req.file ? await storeUploadedFile(req.file, 'media') : media_url.trim();
     if (!finalUrl) return res.status(400).json({ error: 'Sube una imagen o video para tu Story/Reel' });
 
     const inferred = req.file ? inferMediaType(req.file.mimetype, req.file.originalname) : media_type;
     const finalType = inferred === 'video' ? 'video' : 'image';
+    const cleanVisibility = ['public', 'private', 'hidden'].includes(visibility) ? visibility : 'public';
 
     const info = await dbRun(
       `
-      INSERT INTO stories_reels (user_id, kind, media_url, media_type, caption, audio_title, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO stories_reels (user_id, kind, media_url, media_type, caption, audio_title, visibility, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `,
       req.user.id,
       kind === 'story' ? 'story' : 'reel',
@@ -339,6 +396,7 @@ router.post('/stories-reels', requireAuth, mediaUpload.single('file'), async (re
       finalType,
       caption.trim(),
       audio_title.trim(),
+      cleanVisibility,
       Date.now()
     );
 
@@ -354,6 +412,53 @@ router.post('/stories-reels', requireAuth, mediaUpload.single('file'), async (re
   } catch (err) {
     console.error('POST /posts/stories-reels error:', err);
     res.status(500).json({ error: 'Error al subir story/reel' });
+  }
+});
+
+router.put('/stories-reels/:id', requireAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const existing = await dbGet('SELECT * FROM stories_reels WHERE id = ? AND user_id = ?', id, req.user.id);
+    if (!existing) return res.status(404).json({ error: 'Story/Reel no encontrado o no te pertenece' });
+
+    const nextCaption = req.body?.caption !== undefined ? String(req.body.caption).trim() : existing.caption;
+    const nextAudio = req.body?.audio_title !== undefined ? String(req.body.audio_title).trim() : existing.audio_title;
+    const rawVis = req.body?.visibility;
+    const nextVisibility = ['public', 'private', 'hidden'].includes(rawVis)
+      ? rawVis
+      : existing.visibility || 'public';
+
+    await dbRun(
+      'UPDATE stories_reels SET caption = ?, audio_title = ?, visibility = ? WHERE id = ? AND user_id = ?',
+      nextCaption,
+      nextAudio,
+      nextVisibility,
+      id,
+      req.user.id
+    );
+
+    const item = await dbGet(
+      `
+      SELECT sr.*, u.username, u.display_name, u.avatar_url, u.is_verified
+      FROM stories_reels sr JOIN users u ON u.id = sr.user_id WHERE sr.id = ?
+    `,
+      id
+    );
+    res.json({ item });
+  } catch (err) {
+    console.error('PUT /posts/stories-reels/:id error:', err);
+    res.status(500).json({ error: 'Error al editar story/reel' });
+  }
+});
+
+router.delete('/stories-reels/:id', requireAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    await dbRun('DELETE FROM stories_reels WHERE id = ? AND user_id = ?', id, req.user.id);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /posts/stories-reels/:id error:', err);
+    res.status(500).json({ error: 'Error al eliminar story/reel' });
   }
 });
 

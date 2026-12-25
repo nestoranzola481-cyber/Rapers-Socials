@@ -3,8 +3,10 @@ import {
   BadgeCheck,
   Camera,
   Edit3,
+  EyeOff,
   Film,
   Image as ImageIcon,
+  Lock,
   MapPin,
   MessageSquare,
   Music,
@@ -109,6 +111,8 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
   const coverInputRef = useRef(null);
   const trackFileRef = useRef(null);
   const galleryFileRef = useRef(null);
+  const galleryCamPhotoRef = useRef(null);
+  const galleryCamVideoRef = useRef(null);
 
   const loadProfile = async () => {
     try {
@@ -543,6 +547,7 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
               post={p}
               onOpenProfile={onOpenProfile}
               onOpenDirectChat={onOpenDirectChat}
+              onUpdated={(up) => setPosts(posts.map((x) => (x.id === up.id ? up : x)))}
               onDeleted={(id) => setPosts(posts.filter((x) => x.id !== id))}
             />
           ))}
@@ -614,7 +619,33 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
                   <img src={sr.media_url} alt={sr.caption} style={{ width: '100%', height: 280, objectFit: 'cover' }} />
                 )}
                 <div style={{ padding: 12 }}>
-                  <span className="badge badge-gold">{sr.kind}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                    <span className="badge badge-gold">{sr.kind}</span>
+                    {sr.visibility === 'private' && (
+                      <span className="badge badge-gold" style={{ fontSize: '0.68rem' }}>
+                        <Lock size={10} /> Privado
+                      </span>
+                    )}
+                    {sr.visibility === 'hidden' && (
+                      <span className="badge badge-pink" style={{ fontSize: '0.68rem' }}>
+                        <EyeOff size={10} /> Oculto
+                      </span>
+                    )}
+                    {isOwner && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ padding: '3px 7px' }}
+                        title="Eliminar"
+                        onClick={async () => {
+                          await api(`/api/posts/stories-reels/${sr.id}`, { method: 'DELETE' });
+                          setStoriesReels(storiesReels.filter((x) => x.id !== sr.id));
+                        }}
+                      >
+                        <Trash2 size={12} color="#F32991" />
+                      </button>
+                    )}
+                  </div>
                   <div style={{ fontSize: '0.86rem', marginTop: 8 }}>{sr.caption}</div>
                 </div>
               </div>
@@ -811,9 +842,19 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
               placeholder="Descripción de la foto o video..."
             />
             <input ref={galleryFileRef} type="file" accept="image/*,video/*" hidden onChange={handleUploadGallery} />
-            <button type="button" className="btn btn-cyan" onClick={() => galleryFileRef.current?.click()}>
-              <Plus size={15} /> Elegir Imagen o Video
-            </button>
+            <input ref={galleryCamPhotoRef} type="file" accept="image/*" capture="environment" hidden onChange={handleUploadGallery} />
+            <input ref={galleryCamVideoRef} type="file" accept="video/*" capture="environment" hidden onChange={handleUploadGallery} />
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-cyan btn-sm" onClick={() => galleryFileRef.current?.click()}>
+                <Plus size={15} /> Galería
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => galleryCamPhotoRef.current?.click()}>
+                <Camera size={14} color="#22c55e" /> Tomar Foto
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => galleryCamVideoRef.current?.click()}>
+                <Video size={14} color="#F32991" /> Grabar Video
+              </button>
+            </div>
           </div>
         </div>
       )}
