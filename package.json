@@ -1,9 +1,15 @@
 {
   "name": "rappers-socials",
   "version": "1.0.0",
-  "private": true,
+  "versionCode": 1,
+  "license": "MIT",
   "type": "module",
   "description": "Rappers Socials - Hip-Hop Community Social Network (US, Latino & Global)",
+  "homepage": "https://rapperssocials.prod.page",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nestoranzola481-cyber/Rapers-Socials.git"
+  },
   "scripts": {
     "dev": "node server/index.js",
     "dev:client": "vite",

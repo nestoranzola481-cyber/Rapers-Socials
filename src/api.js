@@ -1,7 +1,12 @@
 const TOKEN_KEY = 'rappers_socials_token';
 
 // Empty by default (same-origin web deploy). Set VITE_API_URL when packaging APK/AAB or splitting frontend/backend.
-export const API_BASE = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+const ENV_API_BASE = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+const IS_NATIVE_CAPACITOR =
+  typeof window !== 'undefined' &&
+  (window.Capacitor?.isNativePlatform?.() || window.location?.protocol === 'capacitor:');
+
+export const API_BASE = ENV_API_BASE || (IS_NATIVE_CAPACITOR ? 'https://rapperssocials.prod.page' : '');
 
 export function resolveApiUrl(path) {
   if (!path) return path;
