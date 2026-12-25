@@ -191,22 +191,24 @@ router.post('/forgot-password', async (req, res) => {
       return res.status(400).json({ error: 'Ingresa un correo electrónico válido' });
     }
 
+    const mailWebhookUrl = (process.env.MAIL_WEBHOOK_URL || '').trim();
+    const mailWebhookSecret = (process.env.MAIL_WEBHOOK_SECRET || '').trim();
     const brevoKey = (process.env.BREVO_API_KEY || '').trim();
     const resendKey = (process.env.RESEND_API_KEY || '').trim();
     const emailFrom = (process.env.EMAIL_FROM || '').trim();
 
-    if (!brevoKey && !resendKey) {
+    if (!mailWebhookUrl && !brevoKey && !resendKey) {
       return res.status(503).json({
         emailConfigured: false,
         error:
-          'Falta configurar el envío de correos en Blitz.cloud (BREVO_API_KEY gratis sin dominio + EMAIL_FROM con tu Gmail). Mientras tanto puedes iniciar sesión usando tu correo electrónico.',
+          'Falta configurar el envío de correos en Blitz.cloud (MAIL_WEBHOOK_URL gratis con tu Gmail vía Google Apps Script). Mientras tanto puedes iniciar sesión usando tu correo electrónico.',
       });
     }
 
-    if (brevoKey && !emailFrom) {
+    if (!mailWebhookUrl && brevoKey && !emailFrom) {
       return res.status(503).json({
         emailConfigured: false,
-        error: 'Falta configurar EMAIL_FROM en Blitz.cloud con tu correo remitente verificado en Brevo.',
+        error: 'Falta configurar EMAIL_FROM en Blitz.cloud con tu correo remitente verificado.',
       });
     }
 
@@ -245,7 +247,28 @@ router.post('/forgot-password', async (req, res) => {
       </div>
     `;
 
-    if (brevoKey) {
+    if (mailWebhookUrl) {
+      const resp = await fetch(mailWebhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          secret: mailWebhookSecret,
+          to: user.email,
+          subject: 'Recupera tu usuario y contraseña — Rappers Socials',
+          html,
+          text: `Hola ${user.display_name}. Tu usuario es @${user.username}. Tu código de recuperación es: ${code} (válido 15 min).`,
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (!resp.ok) {
+        throw new Error(`Error del webhook de correo (HTTP ${resp.status})`);
+      }
+      const data = await resp.json().catch(() => ({}));
+      if (data?.error) {
+        throw new Error(data.error);
+      }
+    } else if (brevoKey) {
       const fromMatch = emailFrom.match(/^(.*)<([^>]+)>$/);
       const sender = fromMatch
         ? { name: fromMatch[1].trim() || 'Rappers Socials', email: fromMatch[2].trim() }
