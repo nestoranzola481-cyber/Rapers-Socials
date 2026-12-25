@@ -229,6 +229,92 @@ export function createChatRouter(broadcastToUsers) {
     }
   });
 
+  router.put('/conversations/:id/messages/:messageId', requireAuth, async (req, res) => {
+    try {
+      const convId = Number(req.params.id);
+      const messageId = Number(req.params.messageId);
+      const content = String(req.body?.content || '').trim();
+
+      const existing = await dbGet(
+        'SELECT * FROM messages WHERE id = ? AND conversation_id = ? AND sender_id = ?',
+        messageId,
+        convId,
+        req.user.id
+      );
+      if (!existing) {
+        return res.status(404).json({ error: 'Mensaje no encontrado o no te pertenece' });
+      }
+      if (!content && (!existing.media_url || existing.media_type === 'none')) {
+        return res.status(400).json({ error: 'El mensaje no puede quedar vacío' });
+      }
+
+      await dbRun(
+        'UPDATE messages SET content = ?, edited_at = ? WHERE id = ? AND sender_id = ?',
+        content,
+        Date.now(),
+        messageId,
+        req.user.id
+      );
+
+      const updated = await dbGet(
+        `
+        SELECT m.*, u.username, u.display_name, u.avatar_url, u.is_verified
+        FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?
+      `,
+        messageId
+      );
+
+      const members = await dbAll('SELECT user_id FROM conversation_members WHERE conversation_id = ?', convId);
+      broadcastToUsers(
+        members.map((m) => m.user_id),
+        {
+          type: 'chat_message_updated',
+          conversationId: convId,
+          message: updated,
+        }
+      );
+
+      res.json({ message: updated });
+    } catch (err) {
+      console.error('PUT /chat/conversations/:id/messages/:messageId error:', err);
+      res.status(500).json({ error: 'Error al editar mensaje' });
+    }
+  });
+
+  router.delete('/conversations/:id/messages/:messageId', requireAuth, async (req, res) => {
+    try {
+      const convId = Number(req.params.id);
+      const messageId = Number(req.params.messageId);
+
+      const existing = await dbGet(
+        'SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND sender_id = ?',
+        messageId,
+        convId,
+        req.user.id
+      );
+      if (!existing) {
+        return res.status(404).json({ error: 'Mensaje no encontrado o no te pertenece' });
+      }
+
+      await dbRun('DELETE FROM messages WHERE id = ? AND sender_id = ?', messageId, req.user.id);
+
+      const members = await dbAll('SELECT user_id FROM conversation_members WHERE conversation_id = ?', convId);
+      broadcastToUsers(
+        members.map((m) => m.user_id),
+        {
+          type: 'chat_message_deleted',
+          conversationId: convId,
+          messageId,
+        }
+      );
+
+      res.json({ ok: true, messageId });
+    } catch (err) {
+      console.error('DELETE /chat/conversations/:id/messages/:messageId error:', err);
+      res.status(500).json({ error: 'Error al eliminar mensaje' });
+    }
+  });
+
   router.get('/conversations/:id/export', requireAuth, async (req, res) => {
     try {
       const convId = Number(req.params.id);

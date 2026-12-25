@@ -4,6 +4,21 @@ import { requireAuth } from '../auth.js';
 import { inferMediaType, mediaUpload, storeUploadedFile } from '../upload.js';
 
 const router = Router();
+const VALID_VISIBILITIES = ['public', 'friends', 'private', 'hidden'];
+
+function visibilityWhere(alias) {
+  return `(
+    COALESCE(${alias}.visibility, 'public') = 'public'
+    OR ${alias}.user_id = ?
+    OR (
+      ${alias}.visibility = 'friends'
+      AND EXISTS(
+        SELECT 1 FROM follows f
+        WHERE f.follower_id = ${alias}.user_id AND f.following_id = ?
+      )
+    )
+  )`;
+}
 
 async function enrichPosts(rows, viewerId) {
   if (!rows.length) return [];
@@ -42,6 +57,34 @@ async function enrichPosts(rows, viewerId) {
   }));
 }
 
+export async function enrichStoriesReels(rows) {
+  if (!rows.length) return [];
+  const ids = rows.map((r) => r.id);
+  const placeholders = ids.map(() => '?').join(',');
+
+  const comments = await dbAll(
+    `
+    SELECT c.*, u.username, u.display_name, u.avatar_url, u.is_verified
+    FROM story_reel_comments c
+    JOIN users u ON u.id = c.user_id
+    WHERE c.story_reel_id IN (${placeholders})
+    ORDER BY c.created_at ASC
+  `,
+    ...ids
+  );
+
+  const map = new Map();
+  for (const c of comments) {
+    if (!map.has(c.story_reel_id)) map.set(c.story_reel_id, []);
+    map.get(c.story_reel_id).push(c);
+  }
+
+  return rows.map((item) => ({
+    ...item,
+    comments: map.get(item.id) || [],
+  }));
+}
+
 router.get('/', requireAuth, async (req, res) => {
   try {
     const { scope = 'global', userId, groupId, pageId, limit = 50 } = req.query;
@@ -76,11 +119,12 @@ router.get('/', requireAuth, async (req, res) => {
       JOIN users u ON u.id = p.user_id
       LEFT JOIN groups g ON g.id = p.group_id
       LEFT JOIN pages pg ON pg.id = p.page_id
-      WHERE (${where}) AND (COALESCE(p.visibility, 'public') = 'public' OR p.user_id = ?)
+      WHERE (${where}) AND ${visibilityWhere('p')}
       ORDER BY p.created_at DESC
       LIMIT ?
     `,
       ...params,
+      req.user.id,
       req.user.id,
       maxRows
     );
@@ -106,7 +150,9 @@ router.post('/', requireAuth, mediaUpload.single('file'), async (req, res) => {
       visibility = 'public',
     } = req.body || {};
 
-    const cleanVisibility = ['public', 'private', 'hidden'].includes(visibility) ? visibility : 'public';
+    // Posts inside groups or pages are always public to the group/page
+    const isGroupOrPage = !!(group_id || page_id);
+    const cleanVisibility = !isGroupOrPage && VALID_VISIBILITIES.includes(visibility) ? visibility : 'public';
 
     const finalMediaUrl = req.file ? await storeUploadedFile(req.file, 'media') : media_url.trim();
     const finalMediaType = req.file
@@ -151,7 +197,6 @@ router.post('/', requireAuth, mediaUpload.single('file'), async (req, res) => {
       now
     );
 
-    // Notify wall owner if posting on someone else's wall
     if (wall_user_id && Number(wall_user_id) !== req.user.id) {
       await dbRun(
         `
@@ -210,7 +255,7 @@ router.post('/:id/like', requireAuth, async (req, res) => {
       await dbRun('INSERT INTO post_likes (post_id, user_id, reaction, created_at) VALUES (?, ?, ?, ?)', postId, req.user.id, reaction, Date.now());
       await dbRun('UPDATE posts SET likes_count = likes_count + 1 WHERE id = ?', postId);
 
-      if (post.user_id !== req.user.id) {
+      if (Number(post.user_id) !== Number(req.user.id)) {
         await dbRun(
           `
           INSERT INTO notifications (user_id, actor_id, type, title, body, link_tab, target_id, created_at)
@@ -267,7 +312,7 @@ router.post('/:id/comments', requireAuth, async (req, res) => {
       now
     );
 
-    if (post.user_id !== req.user.id) {
+    if (Number(post.user_id) !== Number(req.user.id)) {
       await dbRun(
         `
         INSERT INTO notifications (user_id, actor_id, type, title, body, link_tab, target_id, created_at)
@@ -297,6 +342,251 @@ router.post('/:id/comments', requireAuth, async (req, res) => {
   }
 });
 
+router.put('/comments/:commentId', requireAuth, async (req, res) => {
+  try {
+    const commentId = Number(req.params.commentId);
+    const content = (req.body?.content || '').trim();
+    if (!content) return res.status(400).json({ error: 'Comentario vacío' });
+
+    const existing = await dbGet('SELECT * FROM post_comments WHERE id = ? AND user_id = ?', commentId, req.user.id);
+    if (!existing) return res.status(404).json({ error: 'Comentario no encontrado o no te pertenece' });
+
+    await dbRun('UPDATE post_comments SET content = ?, edited_at = ? WHERE id = ? AND user_id = ?', content, Date.now(), commentId, req.user.id);
+    const comment = await dbGet(
+      'SELECT c.*, u.username, u.display_name, u.avatar_url, u.is_verified FROM post_comments c JOIN users u ON u.id = c.user_id WHERE c.id = ?',
+      commentId
+    );
+    res.json({ comment });
+  } catch (err) {
+    console.error('PUT /posts/comments/:commentId error:', err);
+    res.status(500).json({ error: 'Error al editar comentario' });
+  }
+});
+
+router.delete('/comments/:commentId', requireAuth, async (req, res) => {
+  try {
+    await dbRun('DELETE FROM post_comments WHERE id = ? AND user_id = ?', Number(req.params.commentId), req.user.id);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /posts/comments/:commentId error:', err);
+    res.status(500).json({ error: 'Error al eliminar comentario' });
+  }
+});
+
+// Stories & Reels (declared BEFORE /:id routes)
+router.get('/stories-reels', requireAuth, async (req, res) => {
+  try {
+    const rows = await dbAll(
+      `
+      SELECT sr.*, u.username, u.display_name, u.avatar_url, u.is_verified
+      FROM stories_reels sr
+      JOIN users u ON u.id = sr.user_id
+      WHERE ${visibilityWhere('sr')}
+      ORDER BY sr.created_at DESC
+      LIMIT 60
+    `,
+      req.user.id,
+      req.user.id
+    );
+    res.json({ items: await enrichStoriesReels(rows) });
+  } catch (err) {
+    console.error('GET /posts/stories-reels error:', err);
+    res.status(500).json({ error: 'Error al cargar stories/reels' });
+  }
+});
+
+router.post('/stories-reels', requireAuth, mediaUpload.single('file'), async (req, res) => {
+  try {
+    const {
+      kind = 'reel',
+      caption = '',
+      audio_title = '',
+      media_url = '',
+      media_type = 'image',
+      visibility = 'public',
+    } = req.body || {};
+    const finalUrl = req.file ? await storeUploadedFile(req.file, 'media') : media_url.trim();
+    if (!finalUrl) return res.status(400).json({ error: 'Sube una imagen o video para tu Story/Reel' });
+
+    const inferred = req.file ? inferMediaType(req.file.mimetype, req.file.originalname) : media_type;
+    const finalType = inferred === 'video' ? 'video' : 'image';
+    const cleanVisibility = VALID_VISIBILITIES.includes(visibility) ? visibility : 'public';
+
+    const info = await dbRun(
+      `
+      INSERT INTO stories_reels (user_id, kind, media_url, media_type, caption, audio_title, visibility, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `,
+      req.user.id,
+      kind === 'story' ? 'story' : 'reel',
+      finalUrl,
+      finalType,
+      caption.trim(),
+      audio_title.trim(),
+      cleanVisibility,
+      Date.now()
+    );
+
+    const row = await dbGet(
+      `
+      SELECT sr.*, u.username, u.display_name, u.avatar_url, u.is_verified
+      FROM stories_reels sr JOIN users u ON u.id = sr.user_id WHERE sr.id = ?
+    `,
+      info.lastInsertRowid
+    );
+
+    const [item] = await enrichStoriesReels([row]);
+    res.status(201).json({ item });
+  } catch (err) {
+    console.error('POST /posts/stories-reels error:', err);
+    res.status(500).json({ error: 'Error al subir story/reel' });
+  }
+});
+
+router.put('/stories-reels/:id', requireAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const existing = await dbGet('SELECT * FROM stories_reels WHERE id = ? AND user_id = ?', id, req.user.id);
+    if (!existing) return res.status(404).json({ error: 'Story/Reel no encontrado o no te pertenece' });
+
+    const nextCaption = req.body?.caption !== undefined ? String(req.body.caption).trim() : existing.caption;
+    const nextAudio = req.body?.audio_title !== undefined ? String(req.body.audio_title).trim() : existing.audio_title;
+    const rawVis = req.body?.visibility;
+    const nextVisibility = VALID_VISIBILITIES.includes(rawVis)
+      ? rawVis
+      : existing.visibility || 'public';
+
+    await dbRun(
+      'UPDATE stories_reels SET caption = ?, audio_title = ?, visibility = ? WHERE id = ? AND user_id = ?',
+      nextCaption,
+      nextAudio,
+      nextVisibility,
+      id,
+      req.user.id
+    );
+
+    const row = await dbGet(
+      `
+      SELECT sr.*, u.username, u.display_name, u.avatar_url, u.is_verified
+      FROM stories_reels sr JOIN users u ON u.id = sr.user_id WHERE sr.id = ?
+    `,
+      id
+    );
+    const [item] = await enrichStoriesReels([row]);
+    res.json({ item });
+  } catch (err) {
+    console.error('PUT /posts/stories-reels/:id error:', err);
+    res.status(500).json({ error: 'Error al editar story/reel' });
+  }
+});
+
+router.delete('/stories-reels/:id', requireAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    await dbRun('DELETE FROM stories_reels WHERE id = ? AND user_id = ?', id, req.user.id);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /posts/stories-reels/:id error:', err);
+    res.status(500).json({ error: 'Error al eliminar story/reel' });
+  }
+});
+
+router.post('/stories-reels/:id/like', requireAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    await dbRun('UPDATE stories_reels SET likes_count = likes_count + 1 WHERE id = ?', id);
+    const item = await dbGet('SELECT likes_count FROM stories_reels WHERE id = ?', id);
+    res.json({ likes_count: item?.likes_count || 0 });
+  } catch (err) {
+    console.error('POST /posts/stories-reels/:id/like error:', err);
+    res.status(500).json({ error: 'Error al dar like' });
+  }
+});
+
+router.post('/stories-reels/:id/comments', requireAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const content = (req.body?.content || '').trim();
+    if (!content) return res.status(400).json({ error: 'Comentario vacío' });
+
+    const sr = await dbGet('SELECT * FROM stories_reels WHERE id = ?', id);
+    if (!sr) return res.status(404).json({ error: 'Reel/Historia no encontrada' });
+
+    const now = Date.now();
+    const info = await dbRun(
+      'INSERT INTO story_reel_comments (story_reel_id, user_id, content, created_at) VALUES (?, ?, ?, ?)',
+      id,
+      req.user.id,
+      content,
+      now
+    );
+
+    if (Number(sr.user_id) !== Number(req.user.id)) {
+      await dbRun(
+        `
+        INSERT INTO notifications (user_id, actor_id, type, title, body, link_tab, target_id, created_at)
+        VALUES (?, ?, 'comment', ?, ?, 'reels', ?, ?)
+      `,
+        sr.user_id,
+        req.user.id,
+        `${req.user.display_name} comentó tu ${sr.kind === 'story' ? 'historia' : 'reel'}`,
+        content.slice(0, 100),
+        id,
+        now
+      );
+    }
+
+    const comment = await dbGet(
+      `
+      SELECT c.*, u.username, u.display_name, u.avatar_url, u.is_verified
+      FROM story_reel_comments c JOIN users u ON u.id = c.user_id WHERE c.id = ?
+    `,
+      info.lastInsertRowid
+    );
+    res.status(201).json({ comment });
+  } catch (err) {
+    console.error('POST /posts/stories-reels/:id/comments error:', err);
+    res.status(500).json({ error: 'Error al comentar' });
+  }
+});
+
+router.put('/stories-reels/comments/:commentId', requireAuth, async (req, res) => {
+  try {
+    const commentId = Number(req.params.commentId);
+    const content = (req.body?.content || '').trim();
+    if (!content) return res.status(400).json({ error: 'Comentario vacío' });
+
+    const existing = await dbGet('SELECT * FROM story_reel_comments WHERE id = ? AND user_id = ?', commentId, req.user.id);
+    if (!existing) return res.status(404).json({ error: 'Comentario no encontrado' });
+
+    await dbRun(
+      'UPDATE story_reel_comments SET content = ?, edited_at = ? WHERE id = ? AND user_id = ?',
+      content,
+      Date.now(),
+      commentId,
+      req.user.id
+    );
+    const comment = await dbGet(
+      'SELECT c.*, u.username, u.display_name, u.avatar_url, u.is_verified FROM story_reel_comments c JOIN users u ON u.id = c.user_id WHERE c.id = ?',
+      commentId
+    );
+    res.json({ comment });
+  } catch (err) {
+    console.error('PUT /posts/stories-reels/comments/:commentId error:', err);
+    res.status(500).json({ error: 'Error al editar comentario' });
+  }
+});
+
+router.delete('/stories-reels/comments/:commentId', requireAuth, async (req, res) => {
+  try {
+    await dbRun('DELETE FROM story_reel_comments WHERE id = ? AND user_id = ?', Number(req.params.commentId), req.user.id);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /posts/stories-reels/comments/:commentId error:', err);
+    res.status(500).json({ error: 'Error al eliminar comentario' });
+  }
+});
+
 router.put('/:id', requireAuth, async (req, res) => {
   try {
     const postId = Number(req.params.id);
@@ -304,10 +594,13 @@ router.put('/:id', requireAuth, async (req, res) => {
     if (!existing) return res.status(404).json({ error: 'Publicación no encontrada o no te pertenece' });
 
     const nextContent = req.body?.content !== undefined ? String(req.body.content).trim() : existing.content;
+    const isGroupOrPage = !!(existing.group_id || existing.page_id);
     const rawVis = req.body?.visibility;
-    const nextVisibility = ['public', 'private', 'hidden'].includes(rawVis)
-      ? rawVis
-      : existing.visibility || 'public';
+    const nextVisibility = isGroupOrPage
+      ? 'public'
+      : VALID_VISIBILITIES.includes(rawVis)
+        ? rawVis
+        : existing.visibility || 'public';
 
     await dbRun(
       'UPDATE posts SET content = ?, visibility = ? WHERE id = ? AND user_id = ?',
@@ -344,133 +637,6 @@ router.delete('/:id', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('DELETE /posts/:id error:', err);
     res.status(500).json({ error: 'Error al eliminar publicación' });
-  }
-});
-
-// Stories & Reels
-router.get('/stories-reels', requireAuth, async (req, res) => {
-  try {
-    const items = await dbAll(
-      `
-      SELECT sr.*, u.username, u.display_name, u.avatar_url, u.is_verified
-      FROM stories_reels sr
-      JOIN users u ON u.id = sr.user_id
-      WHERE (COALESCE(sr.visibility, 'public') = 'public' OR sr.user_id = ?)
-      ORDER BY sr.created_at DESC
-      LIMIT 60
-    `,
-      req.user.id
-    );
-    res.json({ items });
-  } catch (err) {
-    console.error('GET /posts/stories-reels error:', err);
-    res.status(500).json({ error: 'Error al cargar stories/reels' });
-  }
-});
-
-router.post('/stories-reels', requireAuth, mediaUpload.single('file'), async (req, res) => {
-  try {
-    const {
-      kind = 'reel',
-      caption = '',
-      audio_title = '',
-      media_url = '',
-      media_type = 'image',
-      visibility = 'public',
-    } = req.body || {};
-    const finalUrl = req.file ? await storeUploadedFile(req.file, 'media') : media_url.trim();
-    if (!finalUrl) return res.status(400).json({ error: 'Sube una imagen o video para tu Story/Reel' });
-
-    const inferred = req.file ? inferMediaType(req.file.mimetype, req.file.originalname) : media_type;
-    const finalType = inferred === 'video' ? 'video' : 'image';
-    const cleanVisibility = ['public', 'private', 'hidden'].includes(visibility) ? visibility : 'public';
-
-    const info = await dbRun(
-      `
-      INSERT INTO stories_reels (user_id, kind, media_url, media_type, caption, audio_title, visibility, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `,
-      req.user.id,
-      kind === 'story' ? 'story' : 'reel',
-      finalUrl,
-      finalType,
-      caption.trim(),
-      audio_title.trim(),
-      cleanVisibility,
-      Date.now()
-    );
-
-    const item = await dbGet(
-      `
-      SELECT sr.*, u.username, u.display_name, u.avatar_url, u.is_verified
-      FROM stories_reels sr JOIN users u ON u.id = sr.user_id WHERE sr.id = ?
-    `,
-      info.lastInsertRowid
-    );
-
-    res.status(201).json({ item });
-  } catch (err) {
-    console.error('POST /posts/stories-reels error:', err);
-    res.status(500).json({ error: 'Error al subir story/reel' });
-  }
-});
-
-router.put('/stories-reels/:id', requireAuth, async (req, res) => {
-  try {
-    const id = Number(req.params.id);
-    const existing = await dbGet('SELECT * FROM stories_reels WHERE id = ? AND user_id = ?', id, req.user.id);
-    if (!existing) return res.status(404).json({ error: 'Story/Reel no encontrado o no te pertenece' });
-
-    const nextCaption = req.body?.caption !== undefined ? String(req.body.caption).trim() : existing.caption;
-    const nextAudio = req.body?.audio_title !== undefined ? String(req.body.audio_title).trim() : existing.audio_title;
-    const rawVis = req.body?.visibility;
-    const nextVisibility = ['public', 'private', 'hidden'].includes(rawVis)
-      ? rawVis
-      : existing.visibility || 'public';
-
-    await dbRun(
-      'UPDATE stories_reels SET caption = ?, audio_title = ?, visibility = ? WHERE id = ? AND user_id = ?',
-      nextCaption,
-      nextAudio,
-      nextVisibility,
-      id,
-      req.user.id
-    );
-
-    const item = await dbGet(
-      `
-      SELECT sr.*, u.username, u.display_name, u.avatar_url, u.is_verified
-      FROM stories_reels sr JOIN users u ON u.id = sr.user_id WHERE sr.id = ?
-    `,
-      id
-    );
-    res.json({ item });
-  } catch (err) {
-    console.error('PUT /posts/stories-reels/:id error:', err);
-    res.status(500).json({ error: 'Error al editar story/reel' });
-  }
-});
-
-router.delete('/stories-reels/:id', requireAuth, async (req, res) => {
-  try {
-    const id = Number(req.params.id);
-    await dbRun('DELETE FROM stories_reels WHERE id = ? AND user_id = ?', id, req.user.id);
-    res.json({ ok: true });
-  } catch (err) {
-    console.error('DELETE /posts/stories-reels/:id error:', err);
-    res.status(500).json({ error: 'Error al eliminar story/reel' });
-  }
-});
-
-router.post('/stories-reels/:id/like', requireAuth, async (req, res) => {
-  try {
-    const id = Number(req.params.id);
-    await dbRun('UPDATE stories_reels SET likes_count = likes_count + 1 WHERE id = ?', id);
-    const item = await dbGet('SELECT likes_count FROM stories_reels WHERE id = ?', id);
-    res.json({ likes_count: item?.likes_count || 0 });
-  } catch (err) {
-    console.error('POST /posts/stories-reels/:id/like error:', err);
-    res.status(500).json({ error: 'Error al dar like' });
   }
 });
 

@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Camera, FileAudio, Globe, Image, Link2, Lock, Mic, Plus, Send, Video, X } from 'lucide-react';
+import { Camera, FileAudio, Globe, Image, Link2, Lock, Mic, Plus, Send, Users, Video, X } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
@@ -144,22 +144,31 @@ export default function PostComposer({ wallUserId = null, groupId = null, pageId
 
             {error && <div style={{ color: '#FF78BE', fontSize: '0.85rem' }}>{error}</div>}
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '0.78rem', color: '#A9A6BA', display: 'flex', alignItems: 'center', gap: 4 }}>
-                {visibility === 'public' ? <Globe size={13} color="#00D9F5" /> : <Lock size={13} color="#FFC400" />}
-                Visibilidad:
-              </span>
-              <select
-                className="select"
-                style={{ width: 'auto', padding: '5px 10px', fontSize: '0.8rem' }}
-                value={visibility}
-                onChange={(e) => setVisibility(e.target.value)}
-              >
-                <option value="public">Pública (Todos)</option>
-                <option value="private">Privada (Solo yo)</option>
-                <option value="hidden">Oculta</option>
-              </select>
-            </div>
+            {!groupId && !pageId && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.78rem', color: '#A9A6BA', display: 'flex', alignItems: 'center', gap: 4 }}>
+                  {visibility === 'public' ? (
+                    <Globe size={13} color="#00D9F5" />
+                  ) : visibility === 'friends' ? (
+                    <Users size={13} color="#A970FF" />
+                  ) : (
+                    <Lock size={13} color="#FFC400" />
+                  )}
+                  Visibilidad:
+                </span>
+                <select
+                  className="select"
+                  style={{ width: 'auto', padding: '5px 10px', fontSize: '0.8rem' }}
+                  value={visibility}
+                  onChange={(e) => setVisibility(e.target.value)}
+                >
+                  <option value="public">Pública (Todos)</option>
+                  <option value="friends">Solo amigos (A quienes sigo)</option>
+                  <option value="private">Privada (Solo yo)</option>
+                  <option value="hidden">Oculta</option>
+                </select>
+              </div>
+            )}
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

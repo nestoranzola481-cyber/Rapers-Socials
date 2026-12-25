@@ -147,6 +147,7 @@ export async function initDatabase() {
       media_url TEXT NOT NULL,
       media_type TEXT NOT NULL DEFAULT 'image',
       caption TEXT DEFAULT '',
+      visibility TEXT DEFAULT 'public',
       created_at INTEGER NOT NULL
     );
 
@@ -224,6 +225,16 @@ export async function initDatabase() {
       post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       content TEXT NOT NULL,
+      edited_at INTEGER DEFAULT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS story_reel_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      story_reel_id INTEGER NOT NULL REFERENCES stories_reels(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      content TEXT NOT NULL,
+      edited_at INTEGER DEFAULT NULL,
       created_at INTEGER NOT NULL
     );
 
@@ -273,6 +284,7 @@ export async function initDatabase() {
       media_type TEXT DEFAULT 'none',
       font_family TEXT DEFAULT 'Space Grotesk',
       font_color TEXT DEFAULT '#f4f4f5',
+      edited_at INTEGER DEFAULT NULL,
       created_at INTEGER NOT NULL
     );
 
@@ -334,6 +346,9 @@ export async function initDatabase() {
   for (const stmt of [
     "ALTER TABLE posts ADD COLUMN visibility TEXT DEFAULT 'public'",
     "ALTER TABLE stories_reels ADD COLUMN visibility TEXT DEFAULT 'public'",
+    "ALTER TABLE gallery_items ADD COLUMN visibility TEXT DEFAULT 'public'",
+    "ALTER TABLE messages ADD COLUMN edited_at INTEGER DEFAULT NULL",
+    "ALTER TABLE post_comments ADD COLUMN edited_at INTEGER DEFAULT NULL",
   ]) {
     try {
       await dbExec(stmt);

@@ -2,8 +2,21 @@ import { Router } from 'express';
 import { dbAll, dbGet, dbRun } from '../db.js';
 import { requireAuth, sanitizeUser } from '../auth.js';
 import { inferMediaType, mediaUpload, storeUploadedFile } from '../upload.js';
+import { enrichStoriesReels } from './posts.js';
 
 const router = Router();
+const VALID_VISIBILITIES = ['public', 'friends', 'private', 'hidden'];
+
+function visibilityFilter(alias) {
+  return `(
+    COALESCE(${alias}.visibility, 'public') = 'public'
+    OR ${alias}.user_id = ?
+    OR (
+      ${alias}.visibility = 'friends'
+      AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = ${alias}.user_id AND f.following_id = ?)
+    )
+  )`;
+}
 
 router.get('/', requireAuth, async (req, res) => {
   try {
@@ -77,12 +90,23 @@ router.get('/:id', requireAuth, async (req, res) => {
     const isFollowing = !!(await dbGet('SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?', req.user.id, targetId));
 
     const tracks = await dbAll('SELECT * FROM user_tracks WHERE user_id = ? ORDER BY id DESC', targetId);
-    const gallery = await dbAll('SELECT * FROM gallery_items WHERE user_id = ? ORDER BY created_at DESC', targetId);
-    const storiesReels = await dbAll(
-      `SELECT * FROM stories_reels WHERE user_id = ? AND (COALESCE(visibility, 'public') = 'public' OR user_id = ?) ORDER BY created_at DESC`,
+    const gallery = await dbAll(
+      `SELECT * FROM gallery_items g WHERE g.user_id = ? AND ${visibilityFilter('g')} ORDER BY g.created_at DESC`,
       targetId,
+      req.user.id,
       req.user.id
     );
+    const srRows = await dbAll(
+      `SELECT sr.*, u.username, u.display_name, u.avatar_url, u.is_verified
+       FROM stories_reels sr
+       JOIN users u ON u.id = sr.user_id
+       WHERE sr.user_id = ? AND ${visibilityFilter('sr')}
+       ORDER BY sr.created_at DESC`,
+      targetId,
+      req.user.id,
+      req.user.id
+    );
+    const storiesReels = await enrichStoriesReels(srRows);
 
     res.json({
       user: {
@@ -216,22 +240,24 @@ router.delete('/me/tracks/:trackId', requireAuth, async (req, res) => {
 
 router.post('/me/gallery', requireAuth, mediaUpload.single('file'), async (req, res) => {
   try {
-    const { caption, media_url, media_type } = req.body || {};
+    const { caption, media_url, media_type, visibility = 'public' } = req.body || {};
     const finalUrl = req.file ? await storeUploadedFile(req.file, 'media') : (media_url || '').trim();
     if (!finalUrl) return res.status(400).json({ error: 'Archivo o URL requerida' });
 
     const inferred = req.file ? inferMediaType(req.file.mimetype, req.file.originalname) : (media_type || 'image');
     const finalType = inferred === 'video' ? 'video' : 'image';
+    const cleanVis = VALID_VISIBILITIES.includes(visibility) ? visibility : 'public';
 
     const info = await dbRun(
       `
-      INSERT INTO gallery_items (user_id, media_url, media_type, caption, created_at)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO gallery_items (user_id, media_url, media_type, caption, visibility, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
     `,
       req.user.id,
       finalUrl,
       finalType,
       (caption || '').trim(),
+      cleanVis,
       Date.now()
     );
 
@@ -240,6 +266,25 @@ router.post('/me/gallery', requireAuth, mediaUpload.single('file'), async (req, 
   } catch (err) {
     console.error('POST /users/me/gallery error:', err);
     res.status(500).json({ error: 'Error al subir a galería' });
+  }
+});
+
+router.put('/me/gallery/:itemId', requireAuth, async (req, res) => {
+  try {
+    const itemId = Number(req.params.itemId);
+    const existing = await dbGet('SELECT * FROM gallery_items WHERE id = ? AND user_id = ?', itemId, req.user.id);
+    if (!existing) return res.status(404).json({ error: 'Elemento no encontrado' });
+
+    const nextCaption = req.body?.caption !== undefined ? String(req.body.caption).trim() : existing.caption;
+    const rawVis = req.body?.visibility;
+    const nextVis = VALID_VISIBILITIES.includes(rawVis) ? rawVis : existing.visibility || 'public';
+
+    await dbRun('UPDATE gallery_items SET caption = ?, visibility = ? WHERE id = ? AND user_id = ?', nextCaption, nextVis, itemId, req.user.id);
+    const item = await dbGet('SELECT * FROM gallery_items WHERE id = ?', itemId);
+    res.json({ item });
+  } catch (err) {
+    console.error('PUT /users/me/gallery error:', err);
+    res.status(500).json({ error: 'Error al editar galería' });
   }
 });
 

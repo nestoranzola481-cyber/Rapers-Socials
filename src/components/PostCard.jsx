@@ -17,6 +17,7 @@ import {
   Repeat2,
   Send,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { api } from '../api';
@@ -51,6 +52,11 @@ export default function PostCard({ post, onOpenProfile, onOpenDirectChat, onDele
   const [comments, setComments] = useState(post.comments || []);
   const [showComments, setShowComments] = useState(false);
   const [commentText, setCommentText] = useState('');
+  const [editingCommentId, setEditingCommentId] = useState(null);
+  const [editingCommentText, setEditingCommentText] = useState('');
+
+  const isOwner = Number(post.user_id) === Number(user?.id);
+  const isGroupOrPage = Boolean(post.group_id || post.page_id);
 
   // Translation state for news/foreign posts
   const [translatedText, setTranslatedText] = useState(null);
@@ -89,6 +95,30 @@ export default function PostCard({ post, onOpenProfile, onOpenDirectChat, onDele
       });
       setComments([...comments, data.comment]);
       setCommentText('');
+    } catch {
+      // ignore
+    }
+  };
+
+  const saveEditComment = async (commentId) => {
+    if (!editingCommentText.trim()) return;
+    try {
+      const data = await api(`/api/posts/comments/${commentId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ content: editingCommentText }),
+      });
+      setComments(comments.map((c) => (c.id === commentId ? data.comment : c)));
+      setEditingCommentId(null);
+      setEditingCommentText('');
+    } catch {
+      // ignore
+    }
+  };
+
+  const deleteComment = async (commentId) => {
+    try {
+      await api(`/api/posts/comments/${commentId}`, { method: 'DELETE' });
+      setComments(comments.filter((c) => c.id !== commentId));
     } catch {
       // ignore
     }
@@ -205,12 +235,17 @@ export default function PostCard({ post, onOpenProfile, onOpenDirectChat, onDele
               )}
               {post.group_name && <span className="badge badge-purple">{post.group_name}</span>}
               {post.page_name && <span className="badge badge-gold">{post.page_name}</span>}
-              {visibility === 'private' && (
+              {!isGroupOrPage && visibility === 'friends' && (
+                <span className="badge badge-purple">
+                  <Users size={10} /> Solo amigos
+                </span>
+              )}
+              {!isGroupOrPage && visibility === 'private' && (
                 <span className="badge badge-gold">
                   <Lock size={10} /> Privada
                 </span>
               )}
-              {visibility === 'hidden' && (
+              {!isGroupOrPage && visibility === 'hidden' && (
                 <span className="badge badge-pink">
                   <EyeOff size={10} /> Oculta
                 </span>
@@ -230,12 +265,12 @@ export default function PostCard({ post, onOpenProfile, onOpenDirectChat, onDele
               {translating ? '...' : translatedText && !showOriginal ? 'Ver original' : `Traducir (${lang.toUpperCase()})`}
             </button>
           )}
-          {post.user_id !== user.id && post.is_bot !== 1 && onOpenDirectChat && (
+          {Number(post.user_id) !== Number(user.id) && post.is_bot !== 1 && onOpenDirectChat && (
             <button type="button" className="btn btn-sm" onClick={startPrivateChat} title="Enviar mensaje privado">
               <MessageSquare size={14} color="#00D9F5" />
             </button>
           )}
-          {post.user_id === user.id && (
+          {isOwner && (
             <>
               <button
                 type="button"
@@ -249,14 +284,16 @@ export default function PostCard({ post, onOpenProfile, onOpenDirectChat, onDele
               >
                 <Edit3 size={14} color="#00D9F5" />
               </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={toggleHide}
-                title={visibility === 'public' ? 'Ocultar publicación' : 'Hacer pública'}
-              >
-                {visibility === 'public' ? <EyeOff size={14} color="#FFC400" /> : <Eye size={14} color="#22c55e" />}
-              </button>
+              {!isGroupOrPage && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={toggleHide}
+                  title={visibility === 'public' ? 'Ocultar publicación' : 'Hacer pública'}
+                >
+                  {visibility === 'public' ? <EyeOff size={14} color="#FFC400" /> : <Eye size={14} color="#22c55e" />}
+                </button>
+              )}
               {confirmDelete ? (
                 <div style={{ display: 'flex', gap: 4 }}>
                   <button type="button" className="btn btn-sm btn-red" onClick={handleDelete}>
@@ -399,30 +436,81 @@ export default function PostCard({ post, onOpenProfile, onOpenDirectChat, onDele
       {/* Comments Drawer */}
       {showComments && (
         <div style={{ marginTop: 12, paddingTop: 11, borderTop: '1px solid rgba(255,255,255,0.07)', display: 'grid', gap: 9 }}>
-          {comments.map((c) => (
-            <div
-              key={c.id}
-              style={{
-                display: 'flex',
-                gap: 9,
-                alignItems: 'flex-start',
-                background: '#0F0E15',
-                border: '1px solid rgba(255,255,255,0.06)',
-                padding: '9px 11px',
-                borderRadius: 11,
-              }}
-            >
-              <img
-                src={c.avatar_url}
-                alt={c.display_name}
-                style={{ width: 28, height: 28, borderRadius: 8, objectFit: 'cover', flexShrink: 0 }}
-              />
-              <div style={{ fontSize: '0.84rem', lineHeight: 1.42 }}>
-                <span style={{ fontWeight: 700, color: '#FFC400' }}>{c.display_name} </span>
-                <span style={{ color: '#F0EEF7' }}>{c.content}</span>
+          {comments.map((c) => {
+            const isMyComment = Number(c.user_id) === Number(user?.id);
+            const isEditing = editingCommentId === c.id;
+            return (
+              <div
+                key={c.id}
+                style={{
+                  display: 'flex',
+                  gap: 9,
+                  alignItems: 'flex-start',
+                  background: '#0F0E15',
+                  border: '1px solid rgba(255,255,255,0.06)',
+                  padding: '9px 11px',
+                  borderRadius: 11,
+                }}
+              >
+                <img
+                  src={c.avatar_url}
+                  alt={c.display_name}
+                  style={{ width: 28, height: 28, borderRadius: 8, objectFit: 'cover', flexShrink: 0 }}
+                />
+                <div style={{ flex: 1, minWidth: 0, fontSize: '0.84rem', lineHeight: 1.42 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <div>
+                      <span style={{ fontWeight: 700, color: '#FFC400' }}>{c.display_name} </span>
+                      {c.edited_at && <span style={{ fontSize: '0.68rem', color: '#8f8ba3' }}>(editado)</span>}
+                    </div>
+                    {isMyComment && !isEditing && (
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ padding: '2px 6px' }}
+                          title="Editar comentario"
+                          onClick={() => {
+                            setEditingCommentId(c.id);
+                            setEditingCommentText(c.content);
+                          }}
+                        >
+                          <Edit3 size={11} color="#00D9F5" />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ padding: '2px 6px' }}
+                          title="Eliminar comentario"
+                          onClick={() => deleteComment(c.id)}
+                        >
+                          <Trash2 size={11} color="#F32991" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {isEditing ? (
+                    <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                      <input
+                        className="input"
+                        style={{ padding: '5px 9px', fontSize: '0.82rem' }}
+                        value={editingCommentText}
+                        onChange={(e) => setEditingCommentText(e.target.value)}
+                      />
+                      <button type="button" className="btn btn-gold btn-sm" onClick={() => saveEditComment(c.id)}>
+                        OK
+                      </button>
+                      <button type="button" className="btn btn-sm" onClick={() => setEditingCommentId(null)}>
+                        X
+                      </button>
+                    </div>
+                  ) : (
+                    <div style={{ color: '#F0EEF7', marginTop: 2 }}>{c.content}</div>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
 
           <form onSubmit={submitComment} style={{ display: 'flex', gap: 7 }}>
             <input
@@ -461,18 +549,21 @@ export default function PostCard({ post, onOpenProfile, onOpenDirectChat, onDele
               onChange={(e) => setEditText(e.target.value)}
               placeholder="Edita el texto de tu publicación..."
             />
-            <div style={{ display: 'grid', gap: 5 }}>
-              <label style={{ fontSize: '0.8rem', color: '#A9A6BA' }}>Estado / Visibilidad</label>
-              <select
-                className="select"
-                value={editVisibility}
-                onChange={(e) => setEditVisibility(e.target.value)}
-              >
-                <option value="public">Pública (Todos pueden verla)</option>
-                <option value="private">Privada (Solo yo)</option>
-                <option value="hidden">Oculta</option>
-              </select>
-            </div>
+            {!isGroupOrPage && (
+              <div style={{ display: 'grid', gap: 5 }}>
+                <label style={{ fontSize: '0.8rem', color: '#A9A6BA' }}>Estado / Visibilidad</label>
+                <select
+                  className="select"
+                  value={editVisibility}
+                  onChange={(e) => setEditVisibility(e.target.value)}
+                >
+                  <option value="public">Pública (Todos pueden verla)</option>
+                  <option value="friends">Solo amigos (A quienes sigo)</option>
+                  <option value="private">Privada (Solo yo)</option>
+                  <option value="hidden">Oculta</option>
+                </select>
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button type="button" className="btn btn-sm" onClick={() => setShowEditModal(false)}>
                 Cancelar

@@ -3,6 +3,7 @@ import {
   BadgeCheck,
   Camera,
   Edit3,
+  Eye,
   EyeOff,
   Film,
   Image as ImageIcon,
@@ -16,6 +17,7 @@ import {
   Trash2,
   UserCheck,
   UserPlus,
+  Users,
   Video,
   X,
 } from 'lucide-react';
@@ -106,6 +108,9 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
   const [trackTitle, setTrackTitle] = useState('');
   const [trackBpm, setTrackBpm] = useState('90');
   const [galleryCaption, setGalleryCaption] = useState('');
+  const [galleryVisibility, setGalleryVisibility] = useState('public');
+  const [editingGallery, setEditingGallery] = useState(null);
+  const [editingReel, setEditingReel] = useState(null);
 
   const avatarInputRef = useRef(null);
   const coverInputRef = useRef(null);
@@ -235,15 +240,43 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
     const fd = new FormData();
     fd.append('file', file);
     fd.append('caption', galleryCaption);
+    fd.append('visibility', galleryVisibility);
     const data = await api('/api/users/me/gallery', { method: 'POST', body: fd });
     setGallery([data.item, ...gallery]);
     setGalleryCaption('');
+    setGalleryVisibility('public');
     setShowAddGalleryModal(false);
+  };
+
+  const saveEditGallery = async (e) => {
+    e.preventDefault();
+    if (!editingGallery) return;
+    const data = await api(`/api/users/me/gallery/${editingGallery.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ caption: editingGallery.caption, visibility: editingGallery.visibility }),
+    });
+    setGallery(gallery.map((g) => (Number(g.id) === Number(editingGallery.id) ? data.item : g)));
+    setEditingGallery(null);
+  };
+
+  const saveEditReel = async (e) => {
+    e.preventDefault();
+    if (!editingReel) return;
+    const data = await api(`/api/posts/stories-reels/${editingReel.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        caption: editingReel.caption,
+        audio_title: editingReel.audio_title,
+        visibility: editingReel.visibility,
+      }),
+    });
+    setStoriesReels(storiesReels.map((sr) => (Number(sr.id) === Number(editingReel.id) ? data.item : sr)));
+    setEditingReel(null);
   };
 
   const deleteGallery = async (itemId) => {
     await api(`/api/users/me/gallery/${itemId}`, { method: 'DELETE' });
-    setGallery(gallery.filter((g) => g.id !== itemId));
+    setGallery(gallery.filter((g) => Number(g.id) !== Number(itemId)));
   };
 
   return (
@@ -583,24 +616,43 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
                 ) : (
                   <img src={item.media_url} alt={item.caption} style={{ width: '100%', height: 200, objectFit: 'cover' }} />
                 )}
-                <div style={{ padding: 10, fontSize: '0.84rem', color: '#e4e4e7' }}>{item.caption || 'Galería'}</div>
+                <div style={{ padding: 10, fontSize: '0.84rem', color: '#e4e4e7', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.caption || 'Galería'}</span>
+                  {item.visibility === 'friends' && <span className="badge badge-purple" style={{ fontSize: '0.65rem' }}><Users size={9} /> Amigos</span>}
+                  {item.visibility === 'private' && <span className="badge badge-gold" style={{ fontSize: '0.65rem' }}><Lock size={9} /> Privado</span>}
+                  {item.visibility === 'hidden' && <span className="badge badge-pink" style={{ fontSize: '0.65rem' }}><EyeOff size={9} /> Oculto</span>}
+                </div>
                 {isOwner && (
-                  <button
-                    type="button"
-                    onClick={() => deleteGallery(item.id)}
-                    style={{
-                      position: 'absolute',
-                      top: 8,
-                      right: 8,
-                      background: 'rgba(0,0,0,0.75)',
-                      border: 'none',
-                      borderRadius: 9,
-                      padding: 6,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <Trash2 size={14} color="#ff6ba9" />
-                  </button>
+                  <div style={{ position: 'absolute', top: 8, right: 8, display: 'flex', gap: 5 }}>
+                    <button
+                      type="button"
+                      onClick={() => setEditingGallery({ id: item.id, caption: item.caption || '', visibility: item.visibility || 'public' })}
+                      style={{
+                        background: 'rgba(0,0,0,0.75)',
+                        border: 'none',
+                        borderRadius: 9,
+                        padding: 6,
+                        cursor: 'pointer',
+                      }}
+                      title="Editar"
+                    >
+                      <Edit3 size={14} color="#00D9F5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteGallery(item.id)}
+                      style={{
+                        background: 'rgba(0,0,0,0.75)',
+                        border: 'none',
+                        borderRadius: 9,
+                        padding: 6,
+                        cursor: 'pointer',
+                      }}
+                      title="Eliminar"
+                    >
+                      <Trash2 size={14} color="#ff6ba9" />
+                    </button>
+                  </div>
                 )}
               </div>
             ))}
@@ -621,6 +673,11 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
                 <div style={{ padding: 12 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
                     <span className="badge badge-gold">{sr.kind}</span>
+                    {sr.visibility === 'friends' && (
+                      <span className="badge badge-purple" style={{ fontSize: '0.68rem' }}>
+                        <Users size={10} /> Amigos
+                      </span>
+                    )}
                     {sr.visibility === 'private' && (
                       <span className="badge badge-gold" style={{ fontSize: '0.68rem' }}>
                         <Lock size={10} /> Privado
@@ -632,18 +689,53 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
                       </span>
                     )}
                     {isOwner && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ padding: '3px 7px' }}
-                        title="Eliminar"
-                        onClick={async () => {
-                          await api(`/api/posts/stories-reels/${sr.id}`, { method: 'DELETE' });
-                          setStoriesReels(storiesReels.filter((x) => x.id !== sr.id));
-                        }}
-                      >
-                        <Trash2 size={12} color="#F32991" />
-                      </button>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ padding: '3px 7px' }}
+                          title="Editar"
+                          onClick={() =>
+                            setEditingReel({
+                              id: sr.id,
+                              kind: sr.kind,
+                              caption: sr.caption || '',
+                              audio_title: sr.audio_title || '',
+                              visibility: sr.visibility || 'public',
+                            })
+                          }
+                        >
+                          <Edit3 size={12} color="#00D9F5" />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ padding: '3px 7px' }}
+                          title={(sr.visibility || 'public') === 'public' ? 'Ocultar' : 'Hacer público'}
+                          onClick={async () => {
+                            const nextVis = (sr.visibility || 'public') === 'public' ? 'hidden' : 'public';
+                            const data = await api(`/api/posts/stories-reels/${sr.id}`, {
+                              method: 'PUT',
+                              body: JSON.stringify({ visibility: nextVis }),
+                            });
+                            setStoriesReels(storiesReels.map((x) => (Number(x.id) === Number(sr.id) ? data.item : x)));
+                          }}
+                        >
+                          {(sr.visibility || 'public') === 'public' ? <EyeOff size={12} color="#FFC400" /> : <Eye size={12} color="#22c55e" />}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ padding: '3px 7px' }}
+                          title="Eliminar"
+                          onClick={async () => {
+                            await api(`/api/posts/stories-reels/${sr.id}`, { method: 'DELETE' });
+                            setStoriesReels(storiesReels.filter((x) => Number(x.id) !== Number(sr.id)));
+                          }}
+                        >
+                          <Trash2 size={12} color="#F32991" />
+                        </button>
+                      </div>
                     )}
                   </div>
                   <div style={{ fontSize: '0.86rem', marginTop: 8 }}>{sr.caption}</div>
@@ -841,6 +933,12 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
               onChange={(e) => setGalleryCaption(e.target.value)}
               placeholder="Descripción de la foto o video..."
             />
+            <select className="select" value={galleryVisibility} onChange={(e) => setGalleryVisibility(e.target.value)}>
+              <option value="public">Pública (Todos)</option>
+              <option value="friends">Solo amigos (A quienes sigo)</option>
+              <option value="private">Privada (Solo yo)</option>
+              <option value="hidden">Oculta</option>
+            </select>
             <input ref={galleryFileRef} type="file" accept="image/*,video/*" hidden onChange={handleUploadGallery} />
             <input ref={galleryCamPhotoRef} type="file" accept="image/*" capture="environment" hidden onChange={handleUploadGallery} />
             <input ref={galleryCamVideoRef} type="file" accept="video/*" capture="environment" hidden onChange={handleUploadGallery} />
@@ -856,6 +954,70 @@ export default function ProfileWall({ userId, onOpenProfile, onOpenDirectChat })
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Modal: Edit Gallery Item */}
+      {isOwner && editingGallery && (
+        <div className="modal-backdrop" onClick={() => setEditingGallery(null)}>
+          <form onSubmit={saveEditGallery} className="modal-box" onClick={(e) => e.stopPropagation()} style={{ display: 'grid', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 className="font-display" style={{ margin: 0, fontSize: '1.35rem', color: '#00D9F5' }}>EDITAR GALERÍA</h3>
+              <button type="button" className="btn btn-sm" onClick={() => setEditingGallery(null)}><X size={15} /></button>
+            </div>
+            <input
+              className="input"
+              value={editingGallery.caption}
+              onChange={(e) => setEditingGallery({ ...editingGallery, caption: e.target.value })}
+              placeholder="Descripción..."
+            />
+            <select
+              className="select"
+              value={editingGallery.visibility}
+              onChange={(e) => setEditingGallery({ ...editingGallery, visibility: e.target.value })}
+            >
+              <option value="public">Pública (Todos)</option>
+              <option value="friends">Solo amigos (A quienes sigo)</option>
+              <option value="private">Privada (Solo yo)</option>
+              <option value="hidden">Oculta</option>
+            </select>
+            <button type="submit" className="btn btn-gold">Guardar Cambios</button>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Edit Reel/Story from Profile */}
+      {isOwner && editingReel && (
+        <div className="modal-backdrop" onClick={() => setEditingReel(null)}>
+          <form onSubmit={saveEditReel} className="modal-box" onClick={(e) => e.stopPropagation()} style={{ display: 'grid', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 className="font-display" style={{ margin: 0, fontSize: '1.35rem', color: '#00D9F5' }}>EDITAR REEL / HISTORIA</h3>
+              <button type="button" className="btn btn-sm" onClick={() => setEditingReel(null)}><X size={15} /></button>
+            </div>
+            <input
+              className="input"
+              value={editingReel.caption}
+              onChange={(e) => setEditingReel({ ...editingReel, caption: e.target.value })}
+              placeholder="Descripción..."
+            />
+            <input
+              className="input"
+              value={editingReel.audio_title}
+              onChange={(e) => setEditingReel({ ...editingReel, audio_title: e.target.value })}
+              placeholder="Beat / canción usada (opcional)"
+            />
+            <select
+              className="select"
+              value={editingReel.visibility}
+              onChange={(e) => setEditingReel({ ...editingReel, visibility: e.target.value })}
+            >
+              <option value="public">Público (Todos)</option>
+              <option value="friends">Solo amigos (A quienes sigo)</option>
+              <option value="private">Privado (Solo yo)</option>
+              <option value="hidden">Oculto</option>
+            </select>
+            <button type="submit" className="btn btn-gold">Guardar Cambios</button>
+          </form>
         </div>
       )}
     </div>

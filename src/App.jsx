@@ -9,6 +9,7 @@ import {
   LogOut,
   MessageCircle,
   Newspaper,
+  Radio,
   User,
   Users,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ import NewsCenter from './components/NewsCenter';
 import DiscoverMCs from './components/DiscoverMCs';
 import NotificationsPanel from './components/NotificationsPanel';
 import ChibiNotifier from './components/ChibiNotifier';
+import CypherLive from './components/CypherLive';
 
 function MainApp() {
   const { user, loading, logout } = useAuth();
@@ -39,6 +41,7 @@ function MainApp() {
   const [chatConvId, setChatConvId] = useState(null);
   const [chatInitialTab, setChatInitialTab] = useState(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
+  const [liveRoomsCount, setLiveRoomsCount] = useState(0);
   const [latestNews, setLatestNews] = useState([]);
   const [quickGroups, setQuickGroups] = useState([]);
 
@@ -66,11 +69,13 @@ function MainApp() {
   const loadRailData = async () => {
     if (!user) return;
     try {
-      const [notifData, newsData, grpData] = await Promise.all([
+      const [notifData, newsData, grpData, cypherData] = await Promise.all([
         api('/api/social/notifications'),
         api('/api/news?region=all'),
         api('/api/social/groups'),
+        api('/api/cypher/rooms').catch(() => ({ rooms: [] })),
       ]);
+      setLiveRoomsCount((cypherData.rooms || []).length);
       setUnreadNotifs(notifData.unreadCount || 0);
       const topNotif = (notifData.notifications || [])[0];
       if (topNotif && lastTopNotifIdRef.current && topNotif.id !== lastTopNotifIdRef.current && topNotif.is_read === 0) {
@@ -113,6 +118,15 @@ function MainApp() {
           body: evt.article?.title?.slice(0, 75),
           tab: 'news',
         });
+        loadRailData();
+      } else if (evt.type === 'cypher_room_started') {
+        triggerChibiAlert({
+          title: `🔴 Cypher Social EN VIVO`,
+          body: `${evt.room?.hostName}: ${evt.room?.title}`,
+          tab: 'cypher',
+        });
+        loadRailData();
+      } else if (evt.type === 'cypher_room_ended') {
         loadRailData();
       }
     });
@@ -178,6 +192,7 @@ function MainApp() {
     { id: 'feed', label: t.nav.feed, icon: Flame, color: '#FFC400' },
     { id: 'wall', label: t.nav.wall, icon: User, color: '#F32991' },
     { id: 'reels', label: t.nav.reels, icon: Film, color: '#A970FF' },
+    { id: 'cypher', label: t.nav.cypher || 'Cypher Social', icon: Radio, badge: liveRoomsCount, color: '#ef4444' },
     { id: 'chat', label: t.nav.chat, icon: MessageCircle, color: '#00D9F5' },
     { id: 'groups', label: t.nav.groups, icon: Users, color: '#C084FC' },
     { id: 'news', label: t.nav.news, icon: Newspaper, color: '#00D9F5' },
@@ -327,6 +342,7 @@ function MainApp() {
           />
         )}
         {tab === 'reels' && <StoriesReels onOpenProfile={openProfile} />}
+        {tab === 'cypher' && <CypherLive />}
         {tab === 'chat' && <ChatSystem initialConversationId={chatConvId} initialChatTab={chatInitialTab} />}
         {tab === 'groups' && <PagesGroups onOpenProfile={openProfile} onOpenDirectChat={openDirectChatWithUser} />}
         {tab === 'news' && <NewsCenter />}

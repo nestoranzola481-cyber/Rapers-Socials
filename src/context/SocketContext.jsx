@@ -9,10 +9,12 @@ export function SocketProvider({ children }) {
   const [connected, setConnected] = useState(false);
   const [lastEvent, setLastEvent] = useState(null);
   const listenersRef = useRef(new Set());
+  const wsRef = useRef(null);
 
   useEffect(() => {
     if (!user) {
       setConnected(false);
+      wsRef.current = null;
       return;
     }
 
@@ -26,9 +28,11 @@ export function SocketProvider({ children }) {
 
     const connect = () => {
       ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
       ws.onopen = () => setConnected(true);
       ws.onclose = () => {
         setConnected(false);
+        if (wsRef.current === ws) wsRef.current = null;
         if (!closedByUser) {
           timer = setTimeout(connect, 3000);
         }
@@ -50,6 +54,7 @@ export function SocketProvider({ children }) {
       closedByUser = true;
       clearTimeout(timer);
       ws?.close();
+      wsRef.current = null;
     };
   }, [user?.id]);
 
@@ -58,8 +63,17 @@ export function SocketProvider({ children }) {
     return () => listenersRef.current.delete(cb);
   };
 
+  const sendEvent = (payload) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === 1) {
+      ws.send(JSON.stringify(payload));
+      return true;
+    }
+    return false;
+  };
+
   return (
-    <SocketContext.Provider value={{ connected, lastEvent, subscribe }}>
+    <SocketContext.Provider value={{ connected, lastEvent, subscribe, sendEvent }}>
       {children}
     </SocketContext.Provider>
   );

@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
+  Check,
   Download,
+  Edit3,
   ExternalLink,
   FileAudio,
   Globe,
@@ -63,6 +65,9 @@ export default function ChatSystem({ initialConversationId = null, initialChatTa
   const [recording, setRecording] = useState(false);
   const [mediaNotice, setMediaNotice] = useState('');
   const [viewerMedia, setViewerMedia] = useState(null); // { url, type, sender, created_at }
+  const [editingMsgId, setEditingMsgId] = useState(null);
+  const [editingMsgText, setEditingMsgText] = useState('');
+  const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState(null);
   const mediaRecorderRef = useRef(null);
   const chunksRef = useRef([]);
 
@@ -150,12 +155,22 @@ export default function ChatSystem({ initialConversationId = null, initialChatTa
   useEffect(() => {
     return subscribe((evt) => {
       if (evt.type === 'chat_message') {
-        if (evt.conversationId === activeConvId) {
+        if (Number(evt.conversationId) === Number(activeConvId)) {
           setMessages((prev) => {
-            if (prev.some((m) => m.id === evt.message.id)) return prev;
+            if (prev.some((m) => Number(m.id) === Number(evt.message.id))) return prev;
             return [...prev, evt.message];
           });
           setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 40);
+        }
+        loadConversationsAndFonts();
+      } else if (evt.type === 'chat_message_updated') {
+        if (Number(evt.conversationId) === Number(activeConvId)) {
+          setMessages((prev) => prev.map((m) => (Number(m.id) === Number(evt.message.id) ? evt.message : m)));
+        }
+        loadConversationsAndFonts();
+      } else if (evt.type === 'chat_message_deleted') {
+        if (Number(evt.conversationId) === Number(activeConvId)) {
+          setMessages((prev) => prev.filter((m) => Number(m.id) !== Number(evt.messageId)));
         }
         loadConversationsAndFonts();
       }
@@ -184,6 +199,32 @@ export default function ChatSystem({ initialConversationId = null, initialChatTa
     setText('');
     setFile(null);
     setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 40);
+  };
+
+  const saveEditMessage = async (msgId) => {
+    if (!activeConvId) return;
+    try {
+      const data = await api(`/api/chat/conversations/${activeConvId}/messages/${msgId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ content: editingMsgText }),
+      });
+      setMessages((prev) => prev.map((m) => (Number(m.id) === Number(msgId) ? data.message : m)));
+      setEditingMsgId(null);
+      setEditingMsgText('');
+    } catch (err) {
+      setMediaNotice(err.message || 'No se pudo editar el mensaje');
+    }
+  };
+
+  const deleteMessage = async (msgId) => {
+    if (!activeConvId) return;
+    try {
+      await api(`/api/chat/conversations/${activeConvId}/messages/${msgId}`, { method: 'DELETE' });
+      setMessages((prev) => prev.filter((m) => Number(m.id) !== Number(msgId)));
+      setConfirmDeleteMsgId(null);
+    } catch (err) {
+      setMediaNotice(err.message || 'No se pudo eliminar el mensaje');
+    }
   };
 
   const downloadMedia = async (url, fallbackName = 'rappers-socials-media') => {
@@ -514,7 +555,8 @@ export default function ChatSystem({ initialConversationId = null, initialChatTa
 
           <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
             {messages.map((m) => {
-              const mine = m.sender_id === user.id;
+              const mine = Number(m.sender_id) === Number(user.id);
+              const isEditingMsg = Number(editingMsgId) === Number(m.id);
               return (
                 <div
                   key={m.id}
@@ -541,22 +583,103 @@ export default function ChatSystem({ initialConversationId = null, initialChatTa
                       padding: '9px 12px',
                     }}
                   >
-                    <div style={{ fontSize: '0.72rem', color: '#A9A6BA', marginBottom: 3 }}>
-                      <strong style={{ color: mine ? '#FFC400' : '#00D9F5' }}>{m.display_name}</strong> •{' '}
-                      {new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                    </div>
-                    {m.content && (
-                      <div
-                        style={{
-                          fontFamily: m.font_family || 'Space Grotesk',
-                          color: m.font_color || '#f7f7fb',
-                          fontSize: '0.96rem',
-                          lineHeight: 1.45,
-                          whiteSpace: 'pre-wrap',
-                        }}
-                      >
-                        {m.content}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 3 }}>
+                      <div style={{ fontSize: '0.72rem', color: '#A9A6BA' }}>
+                        <strong style={{ color: mine ? '#FFC400' : '#00D9F5' }}>{m.display_name}</strong> •{' '}
+                        {new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        {m.edited_at ? ' • editado' : ''}
                       </div>
+
+                      {mine && !isEditingMsg && (
+                        <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                          {m.content && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ padding: '2px 5px' }}
+                              title="Editar mensaje"
+                              onClick={() => {
+                                setEditingMsgId(m.id);
+                                setEditingMsgText(m.content || '');
+                                setConfirmDeleteMsgId(null);
+                              }}
+                            >
+                              <Edit3 size={11} color="#00D9F5" />
+                            </button>
+                          )}
+                          {Number(confirmDeleteMsgId) === Number(m.id) ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-red"
+                                style={{ padding: '2px 6px', fontSize: '0.68rem' }}
+                                onClick={() => deleteMessage(m.id)}
+                              >
+                                Borrar
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{ padding: '2px 5px', fontSize: '0.68rem' }}
+                                onClick={() => setConfirmDeleteMsgId(null)}
+                              >
+                                No
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ padding: '2px 5px' }}
+                              title="Eliminar mensaje"
+                              onClick={() => setConfirmDeleteMsgId(m.id)}
+                            >
+                              <Trash2 size={11} color="#F32991" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {isEditingMsg ? (
+                      <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center' }}>
+                        <input
+                          className="input"
+                          style={{ padding: '6px 9px', fontSize: '0.88rem', minWidth: 140 }}
+                          value={editingMsgText}
+                          onChange={(e) => setEditingMsgText(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-gold btn-sm"
+                          style={{ padding: '5px 8px' }}
+                          onClick={() => saveEditMessage(m.id)}
+                        >
+                          <Check size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ padding: '5px 8px' }}
+                          onClick={() => setEditingMsgId(null)}
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    ) : (
+                      m.content && (
+                        <div
+                          style={{
+                            fontFamily: m.font_family || 'Space Grotesk',
+                            color: m.font_color || '#f7f7fb',
+                            fontSize: '0.96rem',
+                            lineHeight: 1.45,
+                            whiteSpace: 'pre-wrap',
+                          }}
+                        >
+                          {m.content}
+                        </div>
+                      )
                     )}
                     {m.media_url && m.media_type === 'image' && (
                       <div style={{ marginTop: 6, position: 'relative' }}>
